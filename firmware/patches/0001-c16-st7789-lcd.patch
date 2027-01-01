@@ -1,0 +1,115 @@
+C16-Patch: 0001-c16-st7789-lcd
+Purpose: Kospet Rock ST7789 on upstream lcd_spi_unbuf (direct RGB565, no framebuffer): C16 init table (Jeffmer ROCK lcd.js sequence, COLMOD 0x05, inverted), row offset 24, LCD_SPI_RST reset pulse, command helper; rename lcd_flip -> lcd_spi_unbuf_flip and leave graphicsInternalFlip to jswrap_bangle on Bangle builds (both were global symbol clashes).
+Upstream-Files: libs/graphics/lcd_spilcd_info.h libs/graphics/lcd_spi_unbuf.c libs/graphics/lcd_spi_unbuf.h
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: none (board selects controller c16_st7789 and library LCD_SPI_UNBUF)
+Hardware: ST7789-compatible 240x280, SPI1 SCK D45 MOSI D44 DC D47 CS D3 RST D2, BL D12 (working in Jeffmer ROCK runtime; unverified with this firmware)
+Verify: tools/build_firmware.sh links; nm shows lcd_spi_unbuf_flip and one graphicsInternalFlip
+
+diff --git a/libs/graphics/lcd_spi_unbuf.c b/libs/graphics/lcd_spi_unbuf.c
+index 6e3fc0072..7c7230254 100644
+--- a/libs/graphics/lcd_spi_unbuf.c
++++ b/libs/graphics/lcd_spi_unbuf.c
+@@ -79,15 +79,24 @@ void lcdSendInitCmd_SPILCD() {
+ }
+ 
+  /// flush chunk buffer to screen
+-void lcd_flip() {
++void lcd_spi_unbuf_flip() { // C16: renamed from lcd_flip, which clashes with jswrap_bangle.c's lcd_flip(JsVar*,int)
+   if(_chunk_index == 0) return;
+   jshPinSetValue(_pin_cs, 0);
+   flush_chunk_buffer();
+   jshPinSetValue(_pin_cs, 1);
+ }
+ 
++#ifndef BANGLEJS // jswrap_bangle.c owns graphicsInternalFlip on Bangle-family builds
+ void graphicsInternalFlip() {
+-  lcd_flip();
++  lcd_spi_unbuf_flip();
++}
++#endif
++
++/// Send a single command byte (used by Bangle for display sleep/wake)
++void lcd_spi_unbuf_command(unsigned char cmd) {
++  jshPinSetValue(_pin_cs, 0);
++  spi_cmd(cmd);
++  jshPinSetValue(_pin_cs, 1);
+ }
+ 
+ void jshLCD_SPI_UNBUFInitInfo(JshLCD_SPI_UNBUFInfo *inf) {
+@@ -119,7 +128,7 @@ bool jsspiPopulateOptionsInfo( JshLCD_SPI_UNBUFInfo *inf, JsVar *options){
+   "generate" : "jswrap_lcd_spi_unbuf_idle"
+ }*/
+ bool jswrap_lcd_spi_unbuf_idle() {
+-    lcd_flip();
++    lcd_spi_unbuf_flip();
+     return false;
+ }
+ 
+@@ -177,7 +186,7 @@ JsVar *jswrap_lcd_spi_unbuf_connect(JsVar *device, JsVar *options) {
+ 
+   // Create 'flip' fn
+   JsVar *fn;
+-  fn = jsvNewNativeFunction((void (*)(void))lcd_flip, JSWAT_VOID);
++  fn = jsvNewNativeFunction((void (*)(void))lcd_spi_unbuf_flip, JSWAT_VOID);
+   jsvObjectSetChildAndUnLock(parent,"flip",fn);
+ 
+   return parent;
+@@ -195,7 +204,11 @@ void lcd_spi_unbuf_init(JsGraphics *gfx) {
+   _pin_dc = LCD_SPI_DC;
+   _device = LCD_SPI_DEVICE;
+   _colstart = 0;
++#ifdef C16_LCD_Y_OFFSET
++  _rowstart = C16_LCD_Y_OFFSET;
++#else
+   _rowstart = 0;
++#endif
+ 
+ #ifdef LCD_BL
+   jshPinOutput(LCD_BL, 1);
+@@ -218,6 +231,13 @@ void lcd_spi_unbuf_init(JsGraphics *gfx) {
+ #endif
+   inf.pinSCK = LCD_SPI_SCK;
+   jshSPISetup(_device, &inf);
++#ifdef LCD_SPI_RST
++  // Hardware reset as in Jeffmer's ROCK driver: low 10ms, then >=120ms before SLPOUT
++  jshPinOutput(LCD_SPI_RST, 0);
++  jshDelayMicroseconds(10000);
++  jshPinOutput(LCD_SPI_RST, 1);
++  jshDelayMicroseconds(120000);
++#endif
+   lcdSendInitCmd_SPILCD();
+ }
+ #endif
+diff --git a/libs/graphics/lcd_spi_unbuf.h b/libs/graphics/lcd_spi_unbuf.h
+index 8cdcd4e59..24bfe59fa 100644
+--- a/libs/graphics/lcd_spi_unbuf.h
++++ b/libs/graphics/lcd_spi_unbuf.h
+@@ -32,3 +32,5 @@ void lcd_spi_unbuf_init(JsGraphics *gfx);
+ bool jswrap_lcd_spi_unbuf_idle();
+ JsVar *jswrap_lcd_spi_unbuf_connect(JsVar *device, JsVar *options);
+ void lcd_spi_unbuf_setCallbacks(JsGraphics *gfx);
++void lcd_spi_unbuf_flip();
++void lcd_spi_unbuf_command(unsigned char cmd);
+diff --git a/libs/graphics/lcd_spilcd_info.h b/libs/graphics/lcd_spilcd_info.h
+index ca6455bab..7e6dcc159 100644
+--- a/libs/graphics/lcd_spilcd_info.h
++++ b/libs/graphics/lcd_spilcd_info.h
+@@ -17,6 +17,17 @@
+ #define CMDINDEX_CMD   0
+ #define CMDINDEX_DELAY 1
+ #define CMDINDEX_DATALEN  2
++#ifdef LCD_CONTROLLER_C16_ST7789
++// Kospet Rock / C16: ST7789, 240x280 visible at row 24. Sequence from the working
++// Jeffmer/WatchApps ROCK driver (apps/main/lcd.js): RGB565 (COLMOD 0x05), inverted.
++#define C16_LCD_Y_OFFSET 24
++static const unsigned char SPILCD_INIT_CODE[] = {
++  0x11,120,0, 0x36,0,1,0x00, 0x3a,0,1,0x05, 0xb2,0,5,0x0b,0x0b,0x33,0x00,0x33, 0xb7,0,1,0x11,
++  0xbb,0,1,0x35, 0xc0,0,1,0x2c, 0xc2,0,1,0x01, 0xc3,0,1,0x08, 0xc4,0,1,0x20, 0xc6,0,1,0x1f,
++  0xd0,0,2,0xa4,0xa1, 0xe0,0,14,0xf0,0x04,0x0a,0x0a,0x08,0x25,0x33,0x27,0x3d,0x38,0x14,0x14,0x25,0x2a,
++  0xe1,0,14,0xf0,0x05,0x08,0x07,0x06,0x02,0x26,0x32,0x3d,0x3a,0x16,0x16,0x26,0x2c, 0x21,0,0, 0x13,0,0, 0x29,100,0, 0,0,255
++};
++#endif
+ 
+ #ifdef LCD_CONTROLLER_ILI9341
+ static const unsigned char SPILCD_INIT_CODE[] = {

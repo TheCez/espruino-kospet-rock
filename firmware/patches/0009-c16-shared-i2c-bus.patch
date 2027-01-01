@@ -1,0 +1,139 @@
+C16-Patch: 0009-c16-shared-i2c-bus
+Purpose: On the Rock, touch (CST816S 0x15), the accelerometer (SC7A20 0x18) and heart rate (HRS3603 0x44) share one I2C bus (D14/D15); Bangle.js 2 gives touch its own bus. Upstream's touch IRQ read the bus without the i2cBusy lock, so a touch could tear an accelerometer read in half. With BDU set, the SC7A20 then kept its output registers frozen: on hardware (2026-11-15) Bangle.getAccel() stayed constant for 20 s while the wrist moved, so raise to wake never fired. Every bus user (poll handler, touch IRQ, HRS sampler, JS helpers) now takes i2cBusy atomically (IRQs off for the check+set). A touch IRQ that finds the bus busy is marked pending and read by the holder when it releases. The SC7A20 is re-initialised if it reports no new data for 2 s or returns 25 identical samples in a row (high-resolution samples always differ in the low bits).
+Upstream-Files: libs/banglejs/jswrap_bangle.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0005-c16-hardware-lessons
+Hardware: CST816S/SC7A20/HRS3603 sharing D14/D15 (software I2C)
+Verify: build gate; on hardware Bangle.getAccel() changes while the watch moves (also after touching), and raise to wake works
+
+diff --git a/libs/banglejs/jswrap_bangle.c b/libs/banglejs/jswrap_bangle.c
+index bdf4567f9..4b016aa87 100644
+--- a/libs/banglejs/jswrap_bangle.c
++++ b/libs/banglejs/jswrap_bangle.c
+@@ -1031,6 +1031,31 @@ K_TIMER_DEFINE(m_peripheral_poll_timer, peripheralPollHandler, NULL);
+ 
+ /// Is I2C busy? if so we'll skip one reading in our interrupt so we don't overlap
+ bool i2cBusy;
++#if defined(C16_OPEN) && !defined(EMULATED)
++/* Rock: touch (CST816S) and accelerometer (SC7A20) share ONE bus; Bangle.js 2 has two. Upstream's touch IRQ read it
++ * unlocked and tore accelerometer reads in half: with BDU the SC7A20 then kept its outputs frozen, so raise to wake
++ * saw no motion (hardware 2026-11-15: getAccel constant for 20 s while the wrist moved). Every bus user now takes
++ * i2cBusy atomically; a touch IRQ that finds the bus busy is deferred to whoever releases it. */
++static volatile bool c16TouchPending;
++static bool c16BusTake() { jshInterruptOff(); bool ok = !i2cBusy; if (ok) i2cBusy = true; jshInterruptOn(); return ok; }
++static void c16TouchRead();
++static void c16BusRelease() {
++  i2cBusy = false;
++  while (c16TouchPending && c16BusTake()) { c16TouchPending = false; c16TouchRead(); i2cBusy = false; }
++}
++/// SC7A20 register setup (as at boot), also used to recover a sensor that stopped updating
++static void c16AccelInit() {
++  jsi2cWriteReg(ACCEL_I2C, ACCEL_ADDR, 0x20, 0x47); // CTRL_REG1: 50Hz, XYZ enabled
++  jsi2cWriteReg(ACCEL_I2C, ACCEL_ADDR, 0x21, 0x00); // CTRL_REG2: high-pass off
++  jsi2cWriteReg(ACCEL_I2C, ACCEL_ADDR, 0x22, 0x40); // CTRL_REG3: IA1 on INT1
++  jsi2cWriteReg(ACCEL_I2C, ACCEL_ADDR, 0x23, 0x98); // CTRL_REG4: BDU, +-4g, high resolution
++  jsi2cWriteReg(ACCEL_I2C, ACCEL_ADDR, 0x24, 0x00); // CTRL_REG5: no latch
++  jsi2cWriteReg(ACCEL_I2C, ACCEL_ADDR, 0x32, 0x10); // INT1_THS
++  jsi2cWriteReg(ACCEL_I2C, ACCEL_ADDR, 0x33, 0x01); // INT1_DURATION
++  jsi2cWriteReg(ACCEL_I2C, ACCEL_ADDR, 0x30, 0x02); // INT1_CFG: XH
++}
++static uint16_t c16AccStale, c16AccSame; // ms without new data; identical samples in a row
++#endif
+ /// How often should be poll for accelerometer/compass data?
+ volatile uint16_t pollInterval; // in ms
+ /// Timer used for power save (lowering the poll interval)
+@@ -1526,8 +1551,12 @@ void peripheralPollHandler() {
+     chargeTimer = 0;
+     jshHadEvent();
+   }
++#if defined(C16_OPEN) && !defined(EMULATED)
++  if (!c16BusTake()) return;
++#else
+   if (i2cBusy) return;
+   i2cBusy = true;
++#endif
+   unsigned char buf[7];
+ #ifdef MAG_I2C
+   // check the magnetometer if we had it on
+@@ -1732,6 +1761,10 @@ bool hasAccelData;
+ #ifdef ACCEL_DEVICE_SC7A20
+   jsi2cReadReg(ACCEL_I2C, ACCEL_ADDR, 0x27, 1, buf); // STATUS_REG
+   hasAccelData = (buf[0]&8) != 0; // ZYXDA
++#ifdef C16_OPEN
++  if (hasAccelData) c16AccStale = 0;
++  else if ((c16AccStale += pollInterval) >= 2000) { c16AccStale = 0; c16AccelInit(); } // no new data for 2 s
++#endif
+ #endif
+ #ifdef ACCEL_DEVICE_LSM6DSOTR
+   jsi2cReadReg(ACCEL_I2C, ACCEL_ADDR, 0x1E, 1, buf); // STATUS_REG
+@@ -1787,6 +1820,11 @@ bool hasAccelData;
+     int dx = newx-acc.x;
+     int dy = newy-acc.y;
+     int dz = newz-acc.z;
++#if defined(C16_OPEN) && !defined(EMULATED)
++    // High-resolution samples always differ in the low bits: 25 identical ones mean frozen outputs
++    if (dx || dy || dz) c16AccSame = 0;
++    else if (++c16AccSame >= 25) { c16AccSame = 0; c16AccelInit(); }
++#endif
+     acc.x = newx;
+     acc.y = newy;
+     acc.z = newz;
+@@ -1999,7 +2037,11 @@ bool hasAccelData;
+   healthDaily.movementSamples++;
+ 
+   // we're done, ensure we clear I2C flag
++#if defined(C16_OPEN) && !defined(EMULATED)
++  c16BusRelease();
++#else
+   i2cBusy = false;
++#endif
+ 
+ #ifdef USE_LCD_MEMLCD
+   // pulse EXTCOMIN to avoid burn-in on LCD (second toggle, if JSBF_LCD_DBL_REFRESH is set)
+@@ -2328,6 +2370,13 @@ void touchHandlerInternal(int tx, int ty, int pts, int gesture) {
+ #ifdef TOUCH_I2C
+ void jswrap_banglejs_touchHandler(bool state, IOEventFlags flags) {
+   if (state) return; // only interested in when low
++#if defined(C16_OPEN) && !defined(EMULATED)
++  if (!c16BusTake()) { c16TouchPending = true; return; } // bus busy: the holder reads it on release
++  c16TouchRead();
++  c16BusRelease();
++}
++static void c16TouchRead() {
++#endif
+   // Ok, now get touch info
+   unsigned char buf[6];
+   jsi2cReadReg(TOUCH_I2C, TOUCH_ADDR, 1, 6, buf);
+@@ -5555,9 +5604,16 @@ JsVar *jswrap_banglejs_dbg() {
+ 
+ #ifndef EMULATED
+ void _jswrap_banglejs_i2cWr(JshI2CInfo *i2c, int i2cAddr, JsVarInt reg, JsVarInt data) {
++#ifdef C16_OPEN
++  // From JS an IRQ holder has always finished, so the bus is free; during Bangle init the caller already holds it
++  bool own = c16BusTake();
++  jsi2cWriteReg(i2c, i2cAddr, reg, data);
++  if (own) c16BusRelease();
++#else
+   i2cBusy = true;
+   jsi2cWriteReg(i2c, i2cAddr, reg, data);
+   i2cBusy = false;
++#endif
+ }
+ 
+ JsVar *_jswrap_banglejs_i2cRd(JshI2CInfo *i2c, int i2cAddr, JsVarInt reg, JsVarInt cnt) {
+@@ -5565,9 +5621,15 @@ JsVar *_jswrap_banglejs_i2cRd(JshI2CInfo *i2c, int i2cAddr, JsVarInt reg, JsVarI
+   unsigned char buf[128];
+   if (cnt>(int)sizeof(buf)) cnt=sizeof(buf);
+   buf[0] = (unsigned char)reg;
++#ifdef C16_OPEN
++  bool own = c16BusTake();
++  jsi2cReadReg(i2c, i2cAddr, reg, (cnt==0)?1:cnt, buf);
++  if (own) c16BusRelease();
++#else
+   i2cBusy = true;
+   jsi2cReadReg(i2c, i2cAddr, reg, (cnt==0)?1:cnt, buf);
+   i2cBusy = false;
++#endif
+   if (cnt) {
+     JsVar *ab = jsvNewArrayBufferWithData(cnt, buf);
+     JsVar *d = jswrap_typedarray_constructor(ARRAYBUFFERVIEW_UINT8, ab,0,0);

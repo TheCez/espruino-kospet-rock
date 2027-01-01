@@ -1,0 +1,8 @@
+references/
+node_modules/
+firmware/out/
+firmware/out-safe/
+firmware/build/
+out/
+__pycache__/
+firmware/out-safe-known-good/

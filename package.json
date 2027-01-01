@@ -1,0 +1,20 @@
+{
+  "name": "c16-open",
+  "private": true,
+  "license": "MPL-2.0",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/**/*.test.js",
+    "host-gate": "node tools/host_gate.js",
+    "compat-report": "node tools/run_compat_corpus.js",
+    "compat-report-all": "node tools/run_compat_corpus.js --all",
+    "catalogue-manifest": "node tools/catalogue_manifest.js",
+    "build": "node tools/host_gate.js",
+    "upstream-check": "bash tools/upstream_check.sh",
+    "host-engine": "bash tools/build_host_espruino.sh"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.9"
+  }
+}

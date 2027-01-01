@@ -1,0 +1,1114 @@
+C16-Patch: 0005-c16-hardware-lessons
+Purpose: Apply what C16 Safe proved on the Kospet Rock (2026-11-15) to the native Bangle build. (1) Boot breadcrumbs go through sd_power_gpregret_clr/set once the SoftDevice is enabled; a direct app write to a POWER register then hung the watch until the watchdog reset it (RESETREAS clear, hardware). This is the likely cause of the dead trace build 515755a. (2) hwinit drives D6 high (motor off) then D7 high (I2C sensor power per Kaoron's MIT watchapps; green LEDs off). (3) Internal software I2C at 200 kHz as Jeffmer's ROCK runtime and C16 Safe (upstream: as fast as possible). (19) Bangle.c16i2cRd/c16i2cWr: JS access to any device on the internal sensor bus through the native driver (heart-rate JS driver without colliding with touch/accel I2C). (18) Battery: 16-read average per call (the IIR across once-a-minute calls lagged minutes), charger offset learned at plug-in (last voltage off the charger vs first on it; a fixed 0.15 V still gave 12%->30%), small moves against the charge direction ignored. (17) lcd_spi_unbuf.blit(buf,opts): native nearest-neighbour scaled copy of a 4/8bpp off-screen canvas rectangle to the panel (C16Smart stretch/original/buffered modes; the JS row copy showed as a sweep). (16) Hardware scroll of an area that reaches the screen bottom also uses the 16 hidden frame-memory rows below the panel, and the scroll start is sent at flip: the scroller draws each <=16-row step's new rows off screen first (no half-drawn strip). (15) E.showMenu with one label font per menu (largest that fits all items), chosen once: Bangle.js 2's per-item findFont gave mixed sizes on 240x280 and ran on every redraw. (14) SPI setup + reset + init run twice at boot (first init after power-up left the panel blank on SPIM3). (13) Panel init at 8 MHz, then LCD_SPI_BITRATE for drawing (cold-boot init at 32 MHz left the ST7789 blank; 8 MHz init then 32 MHz worked on hardware). (12) Solid fills send a once-filled chunk buffer repeatedly (no per-pixel work). (10) Hardware vertical scrolling in lcd_spi_unbuf (VSCRDEF/VSCSAD, full-width areas, writes translated to the displayed frame-memory rows, reset on full-screen fill): smooth menu scrolling. (11) TOUCH_SOFTWARE_GESTURES with chip gesture codes ignored: the stale gesture register swallowed every tap after the first. (7) No CST816S deep sleep on lock (its floating IRQ stormed the ISR and the watchdog reset the watch 5 s after every lock while disconnected); IRQ pin pulled up; a touch while locked wakes the watch (wakeOnTouch). (8) All 320 controller rows blanked at init (noise above the 280-row window). (9) E.showScroller full redraws render the whole area off-screen (8bpp, else 4bpp) and send it in one lcd_spi_unbuf.blit (per-item copies showed as a top-down sweep on every menu change), falling back to per-item off-screen copies instead of g.scroll(), a no-op without a framebuffer (stale rows in menus); derived from E_showScroller_Bangle2.js (MPL-2.0). (6) lcd_spi_unbuf sends init-table parameters from a RAM copy: EasyDMA cannot read flash, nrfx_spim_xfer returned INVALID_ADDR and every parameter (COLMOD, MADCTL, power, gamma) was dropped on hardware. (5) SC7A20 axes remapped to the Bangle convention (x=-y, y=-x, z=-z) from a hardware rotation log; raise to wake as Jeffmer's ROCK runtime (top edge past 250 mg, with hysteresis), since Bangle twist never fired on the Rock. (4) Touch IrqCtl 0x70: continuous reports for native drag/swipe (verified on hardware) plus a gesture IRQ, without which taps (gesture 5, decided after release) never arrived.
+Upstream-Files: libs/banglejs/jswrap_bangle.c libs/banglejs/jswrap_bangle.h libs/graphics/lcd_spi_unbuf.c libs/graphics/lcd_spi_unbuf.h (new) libs/js/banglejs/E_showScroller_C16.js (new) libs/js/banglejs/E_showMenu_C16.js
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0002-c16-bangle-device-config, 0004-c16-boot-trace
+Hardware: nRF52840 POWER.GPREGRET2 via S140 SVC; Rock D6/D7; CST816S IrqCtl; SC7A20/CST816S on D14/D15
+Verify: build gate; on hardware the LEDs go off at boot, drag events arrive, and C16 Safe shows "Last 26" after a full boot
+
+diff --git a/libs/banglejs/jswrap_bangle.c b/libs/banglejs/jswrap_bangle.c
+index f27867966..ac7a52cad 100644
+--- a/libs/banglejs/jswrap_bangle.c
++++ b/libs/banglejs/jswrap_bangle.c
+@@ -722,13 +722,27 @@ Bangle.on('midnight', function() {
+ 
+ #if defined(C16_BOOT_TRACE) && !defined(EMULATED)
+ // Boot breadcrumbs in POWER->GPREGRET2 (0x40000520): kept across watchdog/soft resets, untouched by the Rock
+-// bootloader and SoftDevice. C16 Safe shows the last value after a failed boot. Bit 7 = HardFault.
+-#define C16_STAGE(n) (*(volatile uint32_t*)0x40000520 = (uint32_t)(n))
++// bootloader. C16 Safe shows the last value after a failed boot. Bit 7 = HardFault.
++// POWER belongs to the SoftDevice once it is enabled (end of jshInit): a direct write from the app then hung the
++// watch until the watchdog reset it (hardware 2026-11-15, RESETREAS). Go through the SoftDevice API when it is on.
++#include "nrf_soc.h"
++#include "nrf_sdm.h"
++static void c16Stage(uint32_t n) {
++  uint8_t en = 0;
++  sd_softdevice_is_enabled(&en);
++  if (en) { sd_power_gpregret_clr(1, 0xFFFFFFFF); sd_power_gpregret_set(1, n); }
++  else NRF_POWER->GPREGRET2 = n;
++}
++#define C16_STAGE(n) c16Stage(n)
+ #else
+ #define C16_STAGE(n)
+ #endif
+ #ifdef C16_OPEN
+ // Kospet Rock / C16. Hardware facts from the working Jeffmer/WatchApps ROCK runtime.
++// Taps and swipes are computed from the finger movement (as Bangle.js 3): the CST816S gesture register still
++// holds the previous gesture when a new touch starts, so after one tap every later tap was swallowed by the
++// gesture!=lastGesture check (no menu selection on hardware 2026-11-15).
++#define TOUCH_SOFTWARE_GESTURES
+ #include "lcd_spi_unbuf.h" // display: direct RGB565, no framebuffer
+ #ifndef EMULATED
+ JshI2CInfo i2cInternal; // touch (CST816S 0x15) and accelerometer (SC7A20 0x18) share D14/D15
+@@ -1746,6 +1760,12 @@ bool hasAccelData;
+ #ifdef ACCEL_DEVICE_KX126
+     newy = -newy;
+ #endif
++#ifdef C16_OPEN
++    { // Rock SC7A20: face up z=+1, top edge up x=+1 (rotation log; Jeffmer's raise-to-wake is raw X > 250 mg).
++      // Bangle convention: face up z=-1, top up y=-1.
++      short t = newx; newx = -newy; newy = -t; newz = -newz;
++    }
++#endif
+ #ifdef LCD_ROTATION
+   #if LCD_ROTATION == 180
+     newy = -newy;
+@@ -1869,6 +1889,21 @@ bool hasAccelData;
+         jshHadEvent();
+       }
+     }
++#ifdef C16_OPEN
++    { // Raise to wake as Jeffmer's ROCK accel_step.js: the top edge rising past 250 mg (his SC7A20 INT1 X-high
++      // threshold) wakes the watch. Bangle's twist needs a fast flick inside one 80 ms sample and never fired on the
++      // Rock (hardware 2026-11-15); a tilt also works at the 800 ms power-save poll. Not when face down.
++      static bool c16Raised = true; // no wake from the pose at boot
++      bool raised = acc.y < -2000 && acc.z < 4096;
++      if (raised && !c16Raised) {
++        bangleTasks |= JSBT_TWIST_EVENT;
++        jshHadEvent();
++        if (bangleFlags&JSBF_WAKEON_TWIST) wakeUpBangle("twist");
++      }
++      if (raised) c16Raised = true;
++      else if (acc.y > -1000) c16Raised = false; // hysteresis: lower the wrist before the next raise
++    }
++#endif
+     // check for twist action
+     if (twistTimer < TIMER_MAX)
+       twistTimer += pollInterval;
+@@ -2179,6 +2214,10 @@ TouchGestureType touchSwipeRotate(TouchGestureType g) {
+ }
+ 
+ void touchHandlerInternal(int tx, int ty, int pts, int gesture) {
++#ifdef C16_OPEN
++  // The touch chip stays awake while locked (see _jswrap_banglejs_setLocked): a finger wakes the watch.
++  if ((bangleFlags & JSBF_LOCKED) && (bangleFlags & JSBF_WAKEON_TOUCH) && pts) { wakeUpBangle("touch"); return; }
++#endif
+   // ignore if locked
+   if (bangleFlags & JSBF_LOCKED) return;
+   // deal with the case where we rotated the Bangle.js screen
+@@ -2199,6 +2238,9 @@ void touchHandlerInternal(int tx, int ty, int pts, int gesture) {
+   int dx = tx-touchX;
+   int dy = ty-touchY;
+ 
++#ifdef C16_OPEN
++  gesture = 0; // ignore the chip's (possibly stale) gesture codes; see TOUCH_SOFTWARE_GESTURES above
++#endif
+ #ifdef TOUCH_SOFTWARE_GESTURES
+   /* the Bangle.js 3's touchscreen doesn't automatically recognise
+   gestures, so we have to do them ourselves */
+@@ -3270,7 +3312,11 @@ Bangle.setLocked(false); // unlock - buttons and touchscreen will work
+ ```
+ */
+ void _jswrap_banglejs_setLocked(bool isLocked, const char *reason) {
+-#if defined(TOUCH_I2C)
++// C16: never deep-sleep the CST816S on lock. In deep sleep it stops driving IRQ (D32), the floating line fired
++// endless touch interrupts (I2C reads in the ISR) and the watchdog reset the watch 5 s after every lock
++// (hardware 2026-11-15: resets only while disconnected, 5 s = lock timeout). Standby (~6 uA) still senses a
++// finger, so touch can wake the watch, and no unlock reset is needed (it would also wipe IrqCtl).
++#if defined(TOUCH_I2C) && !defined(C16_OPEN)
+   if (isLocked) {
+     jsi2cWriteReg(TOUCH_I2C, TOUCH_ADDR, 0xE5, 0x03);
+   } else { // best way to wake up is to reset
+@@ -3353,20 +3399,26 @@ JsVarInt jswrap_banglejs_getBattery() {
+ #endif
+ #if defined(BAT_PIN_VOLTAGE) && !defined(EMULATED)
+ #ifdef C16_OPEN
+-  // C16: average 8 SAADC reads (ratiometric to VDD), then smooth across calls so
+-  // load transients (BLE, motor) don't make the percentage jump. Reset the filter
+-  // when the charger state changes; ignore invalid reads.
+-  static JsVarFloat c16BatFiltered = -1;
++  // C16: 16 SAADC reads averaged per call (ratiometric to VDD). The earlier IIR across calls lagged by minutes,
++  // since widgets ask once a minute (hardware 2026-11-15). While charging the cell reads ~0.15 V above its resting
++  // voltage, so plugging in jumped 9% -> 32%: subtract it. Small moves against the expected direction (up while
++  // discharging, down while charging) are ignored below so the figure doesn't flicker with load transients.
++  // The charger offset is learned at plug-in (first reading on the charger minus the last one off it): a fixed
++  // 0.15 V still left 12% -> 30% on hardware. Clamped to 0.03..0.40 V; 0.15 V until the first plug-in is seen.
++  static int c16BatLast = -1;
+   static bool c16BatCharging = false;
++  static JsVarFloat c16VOff = -1, c16Off = 0.15 * ESPR_BATTERY_FULL_VOLTAGE / 4.2;
+   JsVarFloat v = 0;
+-  for (int i=0;i<8;i++) v += jshPinAnalog(BAT_PIN_VOLTAGE);
+-  v /= 8;
++  for (int i=0;i<16;i++) v += jshPinAnalog(BAT_PIN_VOLTAGE);
++  v /= 16;
+   if (!isfinite(v) || v<=0) return batteryLastValue;
+   bool c16Charging = !jshPinGetValue(BAT_PIN_CHARGING);
+-  if (c16BatFiltered<0 || c16Charging!=c16BatCharging) c16BatFiltered = v;
+-  else c16BatFiltered += (v-c16BatFiltered)*0.25;
+-  c16BatCharging = c16Charging;
+-  v = c16BatFiltered;
++  if (!c16Charging) c16VOff = v;
++  else if (!c16BatCharging && c16VOff > 0) {
++    JsVarFloat d = v - c16VOff, lo = 0.03 * batteryFullVoltage / 4.2, hi = 0.40 * batteryFullVoltage / 4.2;
++    c16Off = d < lo ? lo : d > hi ? hi : d;
++  }
++  if (c16Charging) v -= c16Off;
+ #else
+   JsVarFloat v = jshPinAnalog(BAT_PIN_VOLTAGE);
+ #endif
+@@ -3401,6 +3453,14 @@ JsVarInt jswrap_banglejs_getBattery() {
+ #endif  // !ESPR_BATTERY_FULL_VOLTAGE
+   if (pc>100) pc=100;
+   if (pc<0) pc=0;
++#ifdef C16_OPEN
++  if (c16BatLast>=0 && c16Charging==c16BatCharging) {
++    if (!c16Charging && pc>c16BatLast && pc-c16BatLast<5) pc = c16BatLast; // no creeping up on battery
++    if (c16Charging && pc<c16BatLast && c16BatLast-pc<5) pc = c16BatLast;  // no dipping on the charger
++  }
++  c16BatLast = pc;
++  c16BatCharging = c16Charging;
++#endif
+   batteryLastValue = pc;
+   return pc;
+ #else //!BAT_PIN_VOLTAGE || EMULATED
+@@ -4220,6 +4280,12 @@ NO_INLINE void jswrap_banglejs_setTheme() {
+ }*/
+ NO_INLINE void jswrap_banglejs_hwinit() {
+   C16_STAGE(0x10);
++#ifdef C16_OPEN
++  // As C16 Safe and Jeffmer .boot0: motor off first (D6 active low), then D7 high: powers the I2C sensors (Kaoron
++  // watchapps) and turns the green HR/status LEDs off (hardware-verified 2026-11-14).
++  jshPinOutput(6, 1);
++  jshPinOutput(7, 1);
++#endif
+   // Hardware init that we only do the very first time we start
+ #ifdef BANGLEJS_F18
+   jshPinOutput(18,0); // what's this?
+@@ -4273,6 +4339,9 @@ NO_INLINE void jswrap_banglejs_hwinit() {
+   i2cInternal.pinSDA = ACCEL_PIN_SDA;
+   i2cInternal.pinSCL = ACCEL_PIN_SCL;
+   i2cInternal.clockStretch = false;
++#ifdef C16_OPEN
++  i2cInternal.bitrate = 200000; // as Jeffmer's ROCK runtime and C16 Safe (hardware-verified 2026-11-15)
++#endif
+   jsi2cSetup(&i2cInternal);
+ #endif // BANGLEJS_Q3/ACCEL_PIN_SDA
+   C16_STAGE(0x11); // I2C set up
+@@ -4396,10 +4465,14 @@ NO_INLINE void jswrap_banglejs_init() {
+     // Jeffmer ROCK cst816s.js: >=50ms after reset (hwinit), then IrqCtl=0x11 to report gestures/touches
+     jshDelayMicroseconds(50000);
+     C16_STAGE(0x21); // before touch I2C write
+-    jsi2cWriteReg(TOUCH_I2C, TOUCH_ADDR, 0xFA, 0x11);
++    // IrqCtl 0x70 = EnTouch|EnChange|EnMotion: continuous reports (native drag/swipe, verified on hardware with
++    // 0x60) plus an IRQ when the chip recognises a gesture: single click (5) is decided after release, so without
++    // EnMotion no tap event was ever produced (hardware 2026-11-15). Never 0xE5: standby keeps touch-to-wake.
++    jsi2cWriteReg(TOUCH_I2C, TOUCH_ADDR, 0xFA, 0x70);
+     C16_STAGE(0x22);
+     touchMaxY = 280; // calibration: CST816S Y is 0..279 (override via setting.json "touch")
+   }
++  jshPinSetState(TOUCH_PIN_IRQ, JSHPINSTATE_GPIO_IN_PULLUP); // active-low IRQ must never float
+   jshSetPinShouldStayWatched(TOUCH_PIN_IRQ,true);
+   channel = jshPinWatch(TOUCH_PIN_IRQ, true, JSPW_NONE);
+   if (channel!=EV_NONE) jshSetEventCallback(channel, jswrap_banglejs_touchHandler);
+@@ -5581,6 +5654,48 @@ void jswrap_banglejs_accelWr(JsVarInt reg, JsVarInt data) {
+ #endif
+ }
+ 
++/*JSON{
++    "type" : "staticmethod",
++    "class" : "Bangle",
++    "name" : "c16i2cRd",
++    "generate" : "jswrap_banglejs_c16i2cRd",
++    "params" : [
++      ["addr","int","7-bit I2C address on the internal sensor bus"],
++      ["reg","int",""],
++      ["cnt","int","If specified, returns a `Uint8Array` of the given length (max 128), else a number"]
++    ],
++    "return" : ["JsVar",""],
++    "#if" : "defined(BANGLEJS) && defined(C16_OPEN)"
++}
++C16 (Kospet Rock): read a register of any device on the internal sensor I2C bus (D14/D15) through the same driver
++as touch and accelerometer, so JS drivers (heart rate, HRS3603 at 0x44) never collide with native I2C traffic.
++*/
++JsVar *jswrap_banglejs_c16i2cRd(JsVarInt addr, JsVarInt reg, JsVarInt cnt) {
++#ifdef ACCEL_I2C
++  return _jswrap_banglejs_i2cRd(ACCEL_I2C, (int)addr, reg, cnt);
++#else
++  return 0;
++#endif
++}
++/*JSON{
++    "type" : "staticmethod",
++    "class" : "Bangle",
++    "name" : "c16i2cWr",
++    "generate" : "jswrap_banglejs_c16i2cWr",
++    "params" : [
++      ["addr","int","7-bit I2C address on the internal sensor bus"],
++      ["reg","int",""],
++      ["data","int",""]
++    ],
++    "#if" : "defined(BANGLEJS) && defined(C16_OPEN)"
++}
++C16 (Kospet Rock): write a register of a device on the internal sensor I2C bus (see `Bangle.c16i2cRd`).
++*/
++void jswrap_banglejs_c16i2cWr(JsVarInt addr, JsVarInt reg, JsVarInt data) {
++#ifdef ACCEL_I2C
++  _jswrap_banglejs_i2cWr(ACCEL_I2C, (int)addr, reg, data);
++#endif
++}
+ /*JSON{
+     "type" : "staticmethod",
+     "class" : "Bangle",
+@@ -6913,7 +7028,13 @@ To remove the scroller, just call `E.showScroller()`
+ /*JSON{
+     "type" : "staticmethod", "class" : "E", "name" : "showMenu", "patch":true,
+     "generate_js" : "libs/js/banglejs/E_showMenu_Bangle2.min.js",
+-    "#if" : "defined(BANGLEJS) && (defined(BANGLEJS_Q3) || defined(C16_OPEN))"
++    "#if" : "defined(BANGLEJS) && defined(BANGLEJS_Q3)"
++}
++*/
++/*JSON{
++    "type" : "staticmethod", "class" : "E", "name" : "showMenu", "patch":true,
++    "generate_js" : "libs/js/banglejs/E_showMenu_C16.js",
++    "#if" : "defined(BANGLEJS) && defined(C16_OPEN)"
+ }
+ */
+ /*JSON{
+@@ -6931,7 +7052,13 @@ To remove the scroller, just call `E.showScroller()`
+ /*JSON{
+     "type" : "staticmethod", "class" : "E", "name" : "showScroller", "patch":true,
+     "generate_js" : "libs/js/banglejs/E_showScroller_Bangle2.min.js",
+-    "#if" : "defined(BANGLEJS) && (defined(BANGLEJS_Q3) || defined(C16_OPEN))"
++    "#if" : "defined(BANGLEJS) && defined(BANGLEJS_Q3)"
++}
++*/
++/*JSON{
++    "type" : "staticmethod", "class" : "E", "name" : "showScroller", "patch":true,
++    "generate_js" : "libs/js/banglejs/E_showScroller_C16.js",
++    "#if" : "defined(BANGLEJS) && defined(C16_OPEN)"
+ }
+ */
+ 
+diff --git a/libs/banglejs/jswrap_bangle.h b/libs/banglejs/jswrap_bangle.h
+index e6ccf5ee4..eabcf61bf 100644
+--- a/libs/banglejs/jswrap_bangle.h
++++ b/libs/banglejs/jswrap_bangle.h
+@@ -108,6 +108,8 @@ void jswrap_banglejs_touchWr(JsVarInt reg, JsVarInt data);
+ JsVar *jswrap_banglejs_touchRd(JsVarInt reg, JsVarInt cnt);
+ void jswrap_banglejs_accelWr(JsVarInt reg, JsVarInt data);
+ JsVar *jswrap_banglejs_accelRd(JsVarInt reg, JsVarInt cnt);
++JsVar *jswrap_banglejs_c16i2cRd(JsVarInt addr, JsVarInt reg, JsVarInt cnt); // C16
++void jswrap_banglejs_c16i2cWr(JsVarInt addr, JsVarInt reg, JsVarInt data); // C16
+ void jswrap_banglejs_barometerWr(JsVarInt reg, JsVarInt data);
+ JsVar *jswrap_banglejs_barometerRd(JsVarInt reg, JsVarInt cnt);
+ void jswrap_banglejs_compassWr(JsVarInt reg, JsVarInt data);
+diff --git a/libs/graphics/lcd_spi_unbuf.c b/libs/graphics/lcd_spi_unbuf.c
+index 7c7230254..b7ce5f1d5 100644
+--- a/libs/graphics/lcd_spi_unbuf.c
++++ b/libs/graphics/lcd_spi_unbuf.c
+@@ -20,6 +20,7 @@
+ #include "lcd_spilcd_info.h"
+ #include "lcd_spi_unbuf.h"
+ #include "jsutils.h"
++#include "jsvariterator.h"
+ #include "jsinteractive.h"
+ #include "jswrapper.h"
+ #include "jswrap_graphics.h"
+@@ -35,6 +36,44 @@ static int _lastx=-1;
+ static int _lasty=-1;
+ static uint16_t _chunk_buffer[LCD_SPI_UNBUF_LEN];
+ static int _chunk_index = 0;
++#ifdef C16_LCD_Y_OFFSET
++/* C16: hardware vertical scrolling (ST7789 VSCRDEF 0x33 / VSCSAD 0x37). g.scroll() of a full-width area only
++ * changes the panel's scroll start; every later write to a row inside the area is translated to the frame-memory
++ * row now shown there (split where memory wraps). Without this the scroll was a no-op: stale rows, or a slow full
++ * redraw of every menu item per drag (hardware 2026-11-15). A full-screen fill drops the mapping. */
++#define C16_HW_SCROLL
++static int _scrTop = 0, _scrH = 0, _scrOff = 0; // scroll area (screen rows) and current offset; _scrH==0: off
++/* _scrN = rows in the circular scroll area. An area that ends at the bottom of the screen also takes the frame-
++ * memory rows below the visible 280 (16 on the Rock): they are never shown, so the rows about to scroll into view
++ * can be drawn there first. The panel's scroll start (VSCSAD) is only sent at flip (_scrPending), after the app
++ * has drawn the exposed rows: no half-drawn strip on screen (hardware 2026-11-15). */
++static int _scrN = 0, _scrPending = 0;
++static void spi_cmd(const uint8_t cmd);
++static inline void spi_data(const uint8_t *data, int len);
++static void flush_chunk_buffer();
++static void scr_send() {
++  int tfa = 0, vsa = 320, bfa = 0, sa = 0;
++  _scrPending = 0;
++  if (_scrH) { tfa = _rowstart + _scrTop; vsa = _scrN; bfa = 320 - tfa - vsa; sa = tfa + _scrOff; }
++  unsigned char d[6] = {(unsigned char)(tfa>>8), (unsigned char)tfa, (unsigned char)(vsa>>8), (unsigned char)vsa,
++                        (unsigned char)(bfa>>8), (unsigned char)bfa};
++  flush_chunk_buffer();
++  jshPinSetValue(_pin_cs, 0);
++  spi_cmd(0x33); spi_data(d, 6);
++  d[0] = (unsigned char)(sa>>8); d[1] = (unsigned char)sa;
++  spi_cmd(0x37); spi_data(d, 2);
++  jshPinSetValue(_pin_cs, 1);
++}
++/// Screen row -> frame-memory row (before _rowstart); *run = rows from y that stay contiguous in memory
++static int scr_map(int y, int *run) {
++  if (!_scrOff || y >= _scrTop + _scrH) { *run = 1<<20; return y; }
++  if (y < _scrTop) { *run = _scrTop - y; return y; }
++  int i = (y - _scrTop + _scrOff) % _scrN;
++  int toEnd = _scrTop + _scrH - y, toWrap = _scrN - i;
++  *run = toWrap < toEnd ? toWrap : toEnd;
++  return _scrTop + i;
++}
++#endif
+ IOEventFlags _device;
+ 
+ static void spi_cmd(const uint8_t cmd)
+@@ -64,13 +103,38 @@ static inline void _put_pixel( uint16_t c) {
+   if (_chunk_index==LCD_SPI_UNBUF_LEN) flush_chunk_buffer();
+ }
+ 
++#ifdef C16_LCD_Y_OFFSET
++/* C16: solid fills fill the chunk buffer with the colour once and resend it. Per-pixel _put_pixel plus a
++ * blocking send per 512 bytes cost about as much as the wire time itself at 32 MHz (69 ms vs ~34 ms per
++ * 240x280 frame on hardware 2026-11-15). Caller holds CS low and has set the address window. */
++static void _fill_pixels(uint16_t color, int pixels) {
++  flush_chunk_buffer();
++  int n = pixels < LCD_SPI_UNBUF_LEN ? pixels : LCD_SPI_UNBUF_LEN;
++  for (int i=0; i<n; i++) _chunk_buffer[i] = color;
++  while (pixels > 0) {
++    int k = pixels < LCD_SPI_UNBUF_LEN ? pixels : LCD_SPI_UNBUF_LEN;
++    spi_data((uint8_t *)_chunk_buffer, k*2);
++    pixels -= k;
++  }
++  _chunk_index = 0;
++}
++#endif
++
+ void lcdSendInitCmd_SPILCD() {
+   // Send initialization commands to ST7735
+   const unsigned char *cmd = SPILCD_INIT_CODE;
+   while(cmd[CMDINDEX_DATALEN]!=255) {
+     jshPinSetValue(_pin_cs, 0);
+     spi_cmd(cmd[CMDINDEX_CMD]);
+-    if (cmd[CMDINDEX_DATALEN]) spi_data(&cmd[3], cmd[CMDINDEX_DATALEN]);
++    if (cmd[CMDINDEX_DATALEN]) {
++      // SPI goes through EasyDMA, which can only read RAM: nrfx_spim_xfer rejects the flash-resident init table
++      // (NRFX_ERROR_INVALID_ADDR), so every parameter byte was dropped (C16 hardware 2026-11-15: no COLMOD ->
++      // 18-bit default mode, stripes and wrong colours). Copy each command's parameters to RAM first.
++      unsigned char buf[32];
++      int len = cmd[CMDINDEX_DATALEN] < (int)sizeof(buf) ? cmd[CMDINDEX_DATALEN] : (int)sizeof(buf);
++      memcpy(buf, &cmd[3], len);
++      spi_data(buf, len);
++    }
+     if (cmd[CMDINDEX_DELAY])
+       jshDelayMicroseconds(1000*cmd[CMDINDEX_DELAY]);
+     jshPinSetValue(_pin_cs, 1);
+@@ -80,10 +144,14 @@ void lcdSendInitCmd_SPILCD() {
+ 
+  /// flush chunk buffer to screen
+ void lcd_spi_unbuf_flip() { // C16: renamed from lcd_flip, which clashes with jswrap_bangle.c's lcd_flip(JsVar*,int)
+-  if(_chunk_index == 0) return;
+-  jshPinSetValue(_pin_cs, 0);
+-  flush_chunk_buffer();
+-  jshPinSetValue(_pin_cs, 1);
++  if(_chunk_index != 0) {
++    jshPinSetValue(_pin_cs, 0);
++    flush_chunk_buffer();
++    jshPinSetValue(_pin_cs, 1);
++  }
++#ifdef C16_HW_SCROLL
++  if (_scrPending) scr_send();
++#endif
+ }
+ 
+ #ifndef BANGLEJS // jswrap_bangle.c owns graphicsInternalFlip on Bangle-family builds
+@@ -224,12 +292,21 @@ void lcd_spi_unbuf_init(JsGraphics *gfx) {
+ #ifndef LCD_SPI_BITRATE
+ #define LCD_SPI_BITRATE 8000000
+ #endif
++#ifdef C16_LCD_Y_OFFSET
++  inf.baudRate = 8000000; // C16: panel init at 8 MHz (cold-boot init at 32 MHz left the panel blank, hardware 2026-11-15)
++#else
+   inf.baudRate = LCD_SPI_BITRATE;
++#endif
+   inf.pinMOSI = LCD_SPI_MOSI;
+ #ifdef LCD_SPI_MISO
+   inf.pinMISO = LCD_SPI_MISO;
+ #endif
+   inf.pinSCK = LCD_SPI_SCK;
++#ifdef C16_LCD_Y_OFFSET
++  // The first init after power-up left the ST7789 blank on the SPIM3 build while any later init worked
++  // (C16 Safe, hardware 2026-11-15): do the SPI setup + reset + init sequence twice (~0.26 s extra at boot).
++  for (int pass = 0; pass < 2; pass++) {
++#endif
+   jshSPISetup(_device, &inf);
+ #ifdef LCD_SPI_RST
+   // Hardware reset as in Jeffmer's ROCK driver: low 10ms, then >=120ms before SLPOUT
+@@ -239,6 +316,33 @@ void lcd_spi_unbuf_init(JsGraphics *gfx) {
+   jshDelayMicroseconds(120000);
+ #endif
+   lcdSendInitCmd_SPILCD();
++#ifdef C16_LCD_Y_OFFSET
++  }
++#endif
++#ifdef C16_LCD_Y_OFFSET
++  { // Blank all 240x320 controller rows: the 280-row window starts at row 24 and the uninitialised rows just
++    // outside it show as noise at the panel edge (hardware photos 2026-11-14/15; C16 Safe does the same).
++    unsigned char w[4] = {0, 0, 0, 239};
++    jshPinSetValue(_pin_cs, 0);
++    spi_cmd(0x2A); spi_data(w, 4);
++    w[2] = 1; w[3] = 63; spi_cmd(0x2B); spi_data(w, 4); // rows 0..319
++    spi_cmd(0x2C);
++    memset(_chunk_buffer, 0, sizeof(_chunk_buffer));
++    for (int left = 240*320*2; left > 0; left -= (int)sizeof(_chunk_buffer))
++      spi_data((uint8_t *)_chunk_buffer, left < (int)sizeof(_chunk_buffer) ? left : (int)sizeof(_chunk_buffer));
++    jshPinSetValue(_pin_cs, 1);
++    _lastx = -1; _lasty = -1; // the cached address window is no longer valid
++#ifdef C16_HW_SCROLL
++    _scrTop = 0; _scrH = 0; _scrOff = 0; scr_send();
++#endif
++  }
++#endif
++#ifdef C16_LCD_Y_OFFSET
++  if (LCD_SPI_BITRATE > 8000000) { // init done: draw at full speed (SPIM3 only; SPIM0 stays at 8 MHz)
++    inf.baudRate = LCD_SPI_BITRATE;
++    jshSPISetup(_device, &inf);
++  }
++#endif
+ }
+ #endif
+ 
+@@ -268,7 +372,12 @@ void lcd_spi_unbuf_setPixel(JsGraphics *gfx, int x, int y, unsigned int col) {
+   uint16_t color = (uint16_t)((col>>8) | (col<<8)); // endianness
+   if (x!=_lastx+1 || y!=_lasty) {
+     jshPinSetValue(_pin_cs, 0);
++#ifdef C16_HW_SCROLL
++    int run, m = scr_map(y, &run);
++    disp_spi_transfer_addrwin(x, m, gfx->data.width, m+1);
++#else
+     disp_spi_transfer_addrwin(x, y, gfx->data.width, y+1);
++#endif
+     jshPinSetValue(_pin_cs, 1); //will never flush after
+     _put_pixel(color);
+     _lastx = x;
+@@ -286,17 +395,48 @@ void lcd_spi_unbuf_setPixel(JsGraphics *gfx, int x, int y, unsigned int col) {
+ }
+ 
+ void lcd_spi_unbuf_fillRect(JsGraphics *gfx, int x1, int y1, int x2, int y2, unsigned int col) {
+-  int pixels = (1+x2-x1)*(1+y2-y1);
+   uint16_t color = (uint16_t)((col>>8) | (col<<8)); // endianness
++#ifdef C16_HW_SCROLL
++  if (_scrH && x1<=0 && y1<=0 && x2>=gfx->data.width-1 && y2>=gfx->data.height-1) {
++    _scrH = 0; _scrOff = 0; scr_send(); // everything is being overwritten: back to the identity mapping
++  }
++  for (int y=y1; y<=y2;) {
++    int run, m = scr_map(y, &run);
++    int e = y + run - 1; if (e > y2) e = y2;
++    int pixels = (1+x2-x1)*(1+e-y);
++    jshPinSetValue(_pin_cs, 0);
++    disp_spi_transfer_addrwin(x1, m, x2, m+(e-y));
++    _fill_pixels(color, pixels);
++    jshPinSetValue(_pin_cs, 1);
++    y = e+1;
++  }
++#else
++  int pixels = (1+x2-x1)*(1+y2-y1);
+   jshPinSetValue(_pin_cs, 0);
+   disp_spi_transfer_addrwin(x1, y1, x2, y2);
+   for (int i=0; i<pixels; i++) _put_pixel(color);
+   jshPinSetValue(_pin_cs, 1);
++#endif
+   _lastx=-1;
+   _lasty=-1;
+ }
+ 
+ void lcd_spi_unbuf_scroll(JsGraphics *gfx, int xdir, int ydir, int x1, int y1, int x2, int y2) {
++#ifdef C16_HW_SCROLL
++  // Full-width vertical scrolls only (the ST7789 scrolls whole rows); graphicsScroll fills the exposed strip.
++  if (!xdir && ydir && x1<=0 && x2>=gfx->data.width-1) {
++    int h = 1+y2-y1;
++    if (!_scrH || _scrTop!=y1 || _scrH!=h) { // new area (old offset lost)
++      if (_scrH && _scrOff) scr_send(); // flush a pending scroll of the old area first
++      _scrTop = y1; _scrH = h; _scrOff = 0;
++      _scrN = h + (y2 >= gfx->data.height-1 ? 320 - (_rowstart + gfx->data.height) : 0);
++    }
++    _scrOff = ((_scrOff - ydir) % _scrN + _scrN) % _scrN;
++    _scrPending = 1; // sent at flip, once the exposed rows are drawn
++    _lastx = -1; _lasty = -1;
++    return;
++  }
++#endif
+   // don't even try scrolling at the moment - we could maybe adjust display registers but then we have to adjust x/y of any subsequent writes
+   NOT_USED(gfx);
+   NOT_USED(xdir);
+@@ -312,3 +452,172 @@ void lcd_spi_unbuf_setCallbacks(JsGraphics *gfx) {
+   gfx->fillRect = lcd_spi_unbuf_fillRect;
+   gfx->scroll = lcd_spi_unbuf_scroll;
+ }
++
++/*JSON{
++  "type" : "staticmethod",
++  "class" : "lcd_spi_unbuf",
++  "name" : "memset",
++  "generate" : "jswrap_lcd_spi_unbuf_memset",
++  "params" : [
++    ["buf","JsVar","An ArrayBuffer view whose memory is contiguous (flat)"],
++    ["value","int","Byte to fill with"]
++  ],
++  "return" : ["bool","true if filled, false if the buffer is not contiguous"]
++}
++C16 (Kospet Rock): fill a contiguous buffer with memset. TypedArray.fill walks every element through the generic
++iterator, which cost tens of ms per frame when Synthwave's 31-67 KB canvas was cleared each frame (hardware
++2026-11-16: the plane went from gliding to choppy).
++*/
++bool jswrap_lcd_spi_unbuf_memset(JsVar *buf, int value) {
++  size_t len = 0;
++  char *p = jsvGetDataPointer(buf, &len);
++  if (!p || !len) return false;
++  memset(p, value, len);
++  return true;
++}
++
++/*JSON{
++  "type" : "staticmethod",
++  "class" : "lcd_spi_unbuf",
++  "name" : "display",
++  "generate" : "jswrap_lcd_spi_unbuf_display",
++  "params" : [
++    ["on","bool","true: DISPON (show frame memory), false: DISPOFF (blank output, frame memory still written)"]
++  ]
++}
++C16 (Kospet Rock): blank the panel output while a full screen is written in several pieces, then show it at once.
++Menus rendered in bands showed a top-down sweep on open and wake (hardware 2026-11-15). Callers must turn it back on.
++*/
++void jswrap_lcd_spi_unbuf_display(bool on) {
++#ifdef C16_LCD_Y_OFFSET
++  lcd_spi_unbuf_command(on ? 0x29 : 0x28);
++#else
++  NOT_USED(on);
++#endif
++}
++
++/*JSON{
++  "type" : "staticmethod",
++  "class" : "lcd_spi_unbuf",
++  "name" : "blit",
++  "generate" : "jswrap_lcd_spi_unbuf_blit",
++  "params" : [
++    ["buf","JsVar","The ArrayBuffer of a 4 or 8 bpp off-screen Graphics (msb first)"],
++    ["opts","JsVar","`{w,h,bpp,pal,x1,y1,x2,y2,dx,dy,dw,dh}`: canvas size and bpp, RGB565 palette (Uint16Array), modified source rectangle, destination rectangle of the whole canvas"]
++  ],
++  "return" : ["bool","true if copied natively, false if not supported here (use a JS copy)"]
++}
++C16 (Kospet Rock): copy a rectangle of a paletted off-screen canvas to the panel, nearest-neighbour scaled to the
++destination rectangle of the whole canvas, in one native pass. Copying a stretched Bangle.js app canvas row by row
++from JS took ~80-100 ms per full frame and showed as a sweep (Sonic Clock, hardware 2026-11-15).
++*/
++bool jswrap_lcd_spi_unbuf_blit(JsVar *buf, JsVar *opts) {
++#ifdef C16_LCD_Y_OFFSET
++  if (!jsvIsObject(opts)) return false;
++  int w = jsvObjectGetIntegerChild(opts, "w"), h = jsvObjectGetIntegerChild(opts, "h"), bpp = jsvObjectGetIntegerChild(opts, "bpp");
++  int x1 = jsvObjectGetIntegerChild(opts, "x1"), y1 = jsvObjectGetIntegerChild(opts, "y1");
++  int x2 = jsvObjectGetIntegerChild(opts, "x2"), y2 = jsvObjectGetIntegerChild(opts, "y2");
++  int dx = jsvObjectGetIntegerChild(opts, "dx"), dy = jsvObjectGetIntegerChild(opts, "dy");
++  int dw = jsvObjectGetIntegerChild(opts, "dw"), dh = jsvObjectGetIntegerChild(opts, "dh");
++  // bpp 3: Bangle.js 2 memory-LCD layout (pixel x at bits x*3 of a little-endian 16-bit read), for apps whose C code
++  // writes Bangle.getOptions().lcdBufferPtr directly (Synthwave, Warp Drive; C16 emulates that buffer, 2026-11-16)
++  if (w<=0 || h<=0 || dw<=0 || dh<=0 || dw>320 || (bpp!=3 && bpp!=4 && bpp!=8)) return false;
++  if (x1<0) x1=0;
++  if (y1<0) y1=0;
++  if (x2>=w) x2=w-1;
++  if (y2>=h) y2=h-1;
++  if (x2<x1 || y2<y1) return true; // nothing to do
++  JsVar *pal = jsvObjectGetChildIfExists(opts, "pal");
++  uint32_t bo = 0;
++  size_t bl = 0;
++  JsVar *bs = jsvGetArrayBufferBackingString(buf, &bo);
++  unsigned char *bp = bs ? (unsigned char *)jsvGetDataPointer(bs, &bl) : 0;
++  /* Palette copied through an iterator: a small Uint16Array (the 8-colour memory-LCD palette, 16 bytes) is stored
++     across several variable blocks, so it has no data pointer and the copy was refused (hardware 2026-11-16:
++     Synthwave showed no scene). */
++  static uint16_t palc[256];
++  int pn = 0;
++  if (jsvIsArrayBuffer(pal)) {
++    JsvArrayBufferIterator pit;
++    jsvArrayBufferIteratorNew(&pit, pal, 0);
++    while (pn < 256 && jsvArrayBufferIteratorHasElement(&pit)) {
++      palc[pn++] = (uint16_t)jsvArrayBufferIteratorGetIntegerValue(&pit);
++      jsvArrayBufferIteratorNext(&pit);
++    }
++    jsvArrayBufferIteratorFree(&pit);
++  }
++  /* Optional 8bpp overlay composited in the same pass: where its pixel is not ovlT the overlay colour is sent, else
++     the source's. Emulates Bangle.js 2's single shared screen buffer for Synthwave/Warp Drive (their C scene plus
++     the app's g text and widgets): two separate copies made the clock flicker every frame (hardware 2026-11-16).
++     ovlDst: overlay in panel coordinates (a band of ovlW x ovlH at ovlX,ovlY: sharp app text composited
++     with its background, which drawn after the copy flickered on scrolling titles, hardware 2026-11-16), else in source coordinates (same w x h). */
++  JsVar *ovl = jsvObjectGetChildIfExists(opts, "ovl"), *os = 0;
++  unsigned char *op = 0; size_t ol = 0; uint32_t oo = 0;
++  int ovW = jsvObjectGetIntegerChild(opts, "ovlW"), ovH = jsvObjectGetIntegerChild(opts, "ovlH"), ovT = jsvObjectGetIntegerChild(opts, "ovlT");
++  bool ovDst = jsvObjectGetBoolChild(opts, "ovlDst");
++  int ovX = jsvObjectGetIntegerChild(opts, "ovlX"), ovY = jsvObjectGetIntegerChild(opts, "ovlY"); // ovlDst band origin on the panel
++  static uint16_t ovPal[256];
++  if (ovl && ovW > 0 && ovH > 0) {
++    os = jsvGetArrayBufferBackingString(ovl, &oo);
++    op = os ? (unsigned char *)jsvGetDataPointer(os, &ol) : 0;
++    if (op && ol >= oo + (size_t)ovW*ovH) {
++      op += oo;
++      JsVar *opal = jsvObjectGetChildIfExists(opts, "ovlPal");
++      int on = 0;
++      if (jsvIsArrayBuffer(opal)) {
++        JsvArrayBufferIterator it; jsvArrayBufferIteratorNew(&it, opal, 0);
++        while (on < 256 && jsvArrayBufferIteratorHasElement(&it)) { ovPal[on++] = (uint16_t)jsvArrayBufferIteratorGetIntegerValue(&it); jsvArrayBufferIteratorNext(&it); }
++        jsvArrayBufferIteratorFree(&it);
++      }
++      jsvUnLock(opal);
++      if (on < 256) op = 0;
++    } else op = 0;
++  }
++  bool ok = false;
++  int stride = jsvObjectGetIntegerChild(opts, "stride"); // bytes per row (memory LCD: 68 for 176 px)
++  if (stride <= 0) stride = (w*bpp+7)/8;
++  if (bp && pn >= (1<<bpp) && bl >= bo + (size_t)stride*h) {
++    bp += bo;
++    const uint16_t *pp = palc;
++    int X0 = dx + x1*dw/w, X1 = dx + (x2+1)*dw/w - 1, Y0 = dy + y1*dh/h, Y1 = dy + (y2+1)*dh/h - 1;
++    if (op && ovDst && (X0 < ovX || Y0 < ovY || X1-ovX >= ovW || Y1-ovY >= ovH)) op = 0;
++    if (op && !ovDst && (ovW != w || ovH != h)) op = 0;
++    if (X1>=X0 && Y1>=Y0) {
++      static short xs[320];
++      for (int X=X0; X<=X1; X++) xs[X-X0] = (short)((X-dx)*w/dw);
++#ifdef C16_HW_SCROLL
++      if (_scrH) { _scrH = 0; _scrOff = 0; scr_send(); } // app canvases are never drawn through the scroll mapping
++#endif
++      jshPinSetValue(_pin_cs, 0);
++      disp_spi_transfer_addrwin(X0, Y0, X1, Y1);
++      for (int Y=Y0; Y<=Y1; Y++) {
++        int sy = (Y-dy)*h/dh;
++        if (sy >= h) sy = h-1;
++        const unsigned char *row = bp + sy*stride;
++        for (int i=0; i<=X1-X0; i++) {
++          int sx = xs[i];
++          int c;
++          if (bpp==8) c = row[sx];
++          else if (bpp==4) c = (sx&1) ? (row[sx>>1]&15) : (row[sx>>1]>>4);
++          else { int b = sx*3; c = ((row[b>>3] | (row[(b>>3)+1]<<8)) >> (b&7)) & 7; }
++          uint16_t col = pp[c];
++          if (op) { int oi = ovDst ? op[(Y-ovY)*ovW + X0-ovX + i] : op[sy*ovW + sx]; if (oi != ovT) col = ovPal[oi]; }
++          _put_pixel((uint16_t)((col>>8) | (col<<8)));
++        }
++      }
++      flush_chunk_buffer();
++      jshPinSetValue(_pin_cs, 1);
++      _lastx = -1;
++      _lasty = -1;
++      ok = true;
++    }
++  }
++  jsvUnLock2(pal, bs);
++  jsvUnLock2(ovl, os);
++  return ok;
++#else
++  NOT_USED(buf);
++  NOT_USED(opts);
++  return false;
++#endif
++}
+diff --git a/libs/graphics/lcd_spi_unbuf.h b/libs/graphics/lcd_spi_unbuf.h
+index 24bfe59fa..23dfcd635 100644
+--- a/libs/graphics/lcd_spi_unbuf.h
++++ b/libs/graphics/lcd_spi_unbuf.h
+@@ -34,3 +34,6 @@ JsVar *jswrap_lcd_spi_unbuf_connect(JsVar *device, JsVar *options);
+ void lcd_spi_unbuf_setCallbacks(JsGraphics *gfx);
+ void lcd_spi_unbuf_flip();
+ void lcd_spi_unbuf_command(unsigned char cmd);
++bool jswrap_lcd_spi_unbuf_blit(JsVar *buf, JsVar *opts); // C16: native scaled canvas copy
++void jswrap_lcd_spi_unbuf_display(bool on); // C16: DISPON/DISPOFF
++bool jswrap_lcd_spi_unbuf_memset(JsVar *buf, int value); // C16: fast fill
+diff --git a/libs/js/banglejs/E_showMenu_C16.js b/libs/js/banglejs/E_showMenu_C16.js
+new file mode 100644
+index 000000000..281540077
+--- /dev/null
++++ b/libs/js/banglejs/E_showMenu_C16.js
+@@ -0,0 +1,187 @@
++(function(menu) {
++  /* C16 (Kospet Rock): derived from E_showMenu_Bangle2.js (MPL-2.0). Bangle.js 2 picks the largest font that fits
++  each label separately (g.findFont per item, on every redraw), so on the taller 240x280 items neighbouring labels
++  came out in visibly different sizes (hardware photo 2026-11-15) and every scroll step re-ran findFont. Here one
++  label font is chosen when the menu opens (the largest that fits every item) and reused for all items. */
++  const H = 40;
++  if (menu===undefined) {
++    g.clearRect(Bangle.appRect);
++    return Bangle.setUI();
++  }
++  var menuIcon = "\0\f\f\x81\0\xFF\xFF\xFF\0\0\0\0\x0F\xFF\xFF\xF0\0\0\0\0\xFF\xFF\xFF";
++  var options = menu[""]||{};
++  if (!options.title) options.title="Menu";
++  var back = options.back||menu["< Back"];
++  var keys = Object.keys(menu).filter(k=>k!=="" && k!="< Back");
++  keys.forEach(k => {
++    var item = menu[k];
++    if ("object" != typeof item) return;
++    if ("boolean" == typeof item.value &&
++        !item.format)
++      item.format = v=>"\0"+atob(v?"EhKBAH//v/////////////5//x//j//H+eP+Mf/A//h//z//////////3//g":"EhKBAH//v//8AA8AA8AA8AA8AA8AA8AA8AA8AA8AA8AA8AA8AA8AA///3//g");
++  });
++  var LF = (function() { // one label font for the whole menu
++    var w = Bangle.appRect.w, best, bh = 1e9;
++    keys.forEach(k => {
++      var it = menu[k], pad = 16;
++      if ("object" == typeof it) {
++        var v = it.value;
++        if (it.format) v = it.format(v);
++        if (v!==undefined) pad += g.stringWidth(g.findFont(v, {w:w/2,h:H,wrap:1,trim:1}).text);
++      } else if ("function" == typeof it) pad += 16;
++      var f = g.findFont((it&&it.title)??k, {w:w-pad,h:H,wrap:1,trim:1}).font;
++      g.setFont(f);
++      var h = g.getFontHeight();
++      if (h < bh) { bh = h; best = f; }
++    });
++    return best;
++  })();
++  // Submenu for editing menu options...
++  function showSubMenu(item, title) {
++    /*if ("number"!=typeof item.value)
++      return console.log("Unhandled item type");*/
++    var step = item.step||1;
++    if (!item.noList && item.min!==undefined && item.max!==undefined &&
++        ((item.max-item.min)/step)<20) {
++      // show scrolling menu of options
++      var scroller = E.showScroller({
++        h : H, c : (item.max+step-item.min)/step,
++        back: show, // redraw original menu
++        remove: options.remove,
++        scrollMin : -24, scroll : -24, // title is 24px, rendered at -1
++        draw : (idx, r) => {
++          if (idx<0) {// TITLE
++            var titleText = g.findFont(menuIcon+" "+title, {w:g.getWidth()-2,h:24,max:24});
++            return g.setFontAlign(-1,0).drawString(titleText.text, r.x+12, r.y+H-12);
++          }
++          g.setColor(g.theme.bg2).fillRect({x:r.x+4,y:r.y+2,w:r.w-8, h:r.h-4, r:5});
++          var v = idx*step + item.min, txt = item.format ? item.format(v,1) : v;
++          var itemText = g.findFont(txt, {w:r.w,h:r.h,wrap:1,trim:1});
++          g.setColor(g.theme.fg2).setFontAlign(-1,0).drawString(itemText.text, r.x+12, r.y+H/2);
++          g.drawImage(/* 20x20 */atob(v==item.value?"FBSBAAH4AH/gHgeDgBww8MY/xmf+bH/jz/88//PP/zz/88f+Nn/mY/xjDww4AcHgeAf+AB+A":"FBSBAAH4AH/gHgeDgBwwAMYABmAAbAADwAA8AAPAADwAA8AANgAGYABjAAw4AcHgeAf+AB+A"), r.x+r.w-32, r.y+H/2-10);
++        },
++        select : function(idx) {
++          if (idx<0) return; // TITLE
++          Bangle.haptic("touch");
++          item.value = item.min + idx*step;
++          if (item.onchange) item.onchange(item.value);
++          if (scroller.isActive()) { // onchange may have changed menu!
++            scr.scroll = l.scroller.scroll; // set scroll to prev position
++            show(); // redraw original menu
++          }
++        }
++      });
++    } else {
++      // show simple box for scroll up/down
++      var R = Bangle.appRect;
++      var v = item.value;
++      g.reset().clearRect(R);
++      g.setFont("12x20").setFontAlign(0,0).drawString(
++          menuIcon+" "+title, R.x+R.w/2,R.y+12);
++
++      function draw() {
++        var mx = R.x+R.w/2, my = 12+R.y+R.h/2, txt = item.format?item.format(v,2):v, s = 30;
++        g.reset().setColor(g.theme.bg2).fillRect({x:R.x+24, y:R.y+36, w:R.w-48, h:R.h-48, r:5});
++        g.setColor(g.theme.fg2).setFontVector(Math.min(30,(R.w-52)*100/g.setFontVector(100).stringWidth(txt))).setFontAlign(0,0).drawString(txt, mx, my);
++        g.fillPoly([mx,my-45, mx+15,my-30, mx-15,my-30]).fillPoly([mx,my+45, mx+15,my+30, mx-15,my+30]);
++      }
++      function cb(dir) {
++        if (dir) {
++          v -= (dir||1)*(item.step||1);
++          if (item.min!==undefined && v<item.min) v = item.wrap ? item.max : item.min;
++          if (item.max!==undefined && v>item.max) v = item.wrap ? item.min : item.max;
++          draw();
++        } else { // actually selected
++          item.value = v;
++          if (item.onchange) item.onchange(item.value);
++          if (Bangle.uiRedraw == draw) { // onchange may have changed menu!
++            scr.scroll = l.scroller.scroll; // set scroll to prev position
++            show(); // redraw original menu
++          }
++        }
++      }
++      draw();
++      var dy = 0;
++      Bangle.setUI({
++        mode: "custom",
++        back: show,
++        remove: options.remove,
++        redraw : draw,
++        drag : e => {
++          dy += e.dy; // after a certain amount of dragging up/down fire cb
++          if (!e.b) dy=0;
++          while (Math.abs(dy)>32) {
++            Bangle.haptic("drag");
++            if (dy>0) { dy-=32; cb(1); }
++            else { dy+=32; cb(-1); }
++          }
++        },
++        touch : (_,e) => {
++          Bangle.haptic("touch");
++          if (e.y<82) cb(-1); // top third
++          else if (e.y>142) cb(1); // bottom third
++          else cb(); // middle = accept
++        }
++      });
++    }
++  }
++  var l = {
++    draw : ()=>l.scroller.draw(),
++    scroller : undefined
++  };
++  var scr = {
++    h : H, c : keys.length/*title*/,
++    scrollMin : -24, scroll : options.scroll??-24, // title is 24px, rendered at -1
++    back : back,
++    remove : options.remove,
++    draw : (idx, r) => {
++      g.setFontAlign(-1,0);
++      if (idx<0) // TITLE
++        return g.drawString(g.findFont(menuIcon+" "+options.title, {w:r.w,h:24,max:24}).text, r.x+12, r.y+H-10);
++      g.setColor(g.theme.bg2).fillRect({x:r.x+4, y:r.y+2, w:r.w-8, h:r.h-4, r:5}).setColor(g.theme.fg2);
++      var item = menu[keys[idx]], pad = 16;
++      if ("object" == typeof item) {
++        var v = item.value;
++        if (item.format) v=item.format(v);
++        if (v!==undefined) {
++          var val = g.findFont(v, {w:r.w/2,h:r.h,wrap:1,trim:1});
++          g.setFontAlign(1,0).drawString(val.text,r.x+r.w-8,2+r.y+H/2);
++          pad += g.stringWidth(val.text);
++        }
++      } else if ("function" == typeof item) {
++        g.drawImage(/* 9x18 */atob("CRKBAGA4Hg8DwPB4HgcDg8PB4eHg8HAwAA=="), r.x+r.w-21, r.y+H/2-9);
++        pad += 16;
++      }
++      var label = (item&&item.title)??keys[idx];
++      if (LF) g.setFont(LF).setFontAlign(-1,0).drawString(g.wrapString(label, r.w-pad).slice(0,2).join("\n"), r.x+8, 2+r.y+H/2);
++      else g.setFontAlign(-1,0).drawString(g.findFont(label, {w:r.w-pad,h:r.h,wrap:1,trim:1}).text, r.x+8, 2+r.y+H/2);
++    },
++    select : function(idx, touch) {
++      if (idx<0) {
++        if (back) Bangle.haptic("back");
++        return back&&back(); // title
++      }
++      var item = menu[keys[idx]];
++      if ("function" == typeof item) {
++        Bangle.haptic("touch");
++        item(touch);
++      } else if ("object" == typeof item) {
++        Bangle.haptic("touch");
++        if ("number" == typeof item.value) {
++          showSubMenu(item, keys[idx]);
++        } else {
++          // if a bool, just toggle it
++          if ("boolean"==typeof item.value)
++            item.value=!item.value;
++          if (item.onchange) item.onchange(item.value, touch);
++          if (l.scroller.isActive()) l.scroller.drawItem(idx);
++        }
++      }
++    }
++  };
++  function show() {
++    l.scroller = E.showScroller(scr);
++  }
++  show();
++  return l;
++})
+diff --git a/libs/js/banglejs/E_showScroller_C16.js b/libs/js/banglejs/E_showScroller_C16.js
+new file mode 100644
+index 000000000..56aa763db
+--- /dev/null
++++ b/libs/js/banglejs/E_showScroller_C16.js
+@@ -0,0 +1,202 @@
++(function(options) {
++  /* C16 (Kospet Rock): derived from E_showScroller_Bangle2.js. The display has no framebuffer, so g.scroll()
++  keeps no copy of the screen; on the Rock g.scroll() works through the ST7789 hardware scroll (lcd_spi_unbuf,
++  full-width areas only), so a drag scrolls and draws only the exposed rows like Bangle.js 2. Other areas, and
++  full redraws, render each item into a 16-bit off-screen buffer and copy it (no visible cleared frames). The tap-near-bottom rule uses the rect, not Bangle.js 2's y=163. */
++  /* options = {
++    h = height
++    c = # of items
++    scroll = initial scroll position
++    scrollMin = minimum scroll amount (can be negative)
++    rect = {x,y,x2,y2,w,h} - area to draw in (defaults to Bangle.appRect)
++    draw = function(idx, rect)
++    remove = function()
++    select = function(idx, touch)
++  }
++
++  returns {
++    scroll: int                // current scroll amount
++    draw: function()           // draw all
++    drawItem : function(idx)   // draw specific item
++    isActive : function()      // is this scroller still active?
++  }
++
++  */
++if (!options) return Bangle.setUI(); // remove existing handlers
++
++var buf; // one item rendered off-screen, then copied: every panel pixel is written once (no clear-then-draw flash)
++/* Whole area rendered off-screen and sent in one native lcd_spi_unbuf.blit: the per-item 16bpp drawImage copies
++   landed one after another and showed as a top-down sweep on every menu change (hardware 2026-11-15). 8bpp keeps
++   theme colours exact; 4bpp if memory is short; per-item copies if neither fits. The frame is freed after the copy. */
++var full = () => {
++  var G = g, F, b, pal;
++  if (typeof lcd_spi_unbuf=="undefined" || !lcd_spi_unbuf.blit || G.buffer || G.c16geom) return false; // native panel g only (C16Smart surfaces are scaled)
++  /* Rendered in bands of ~17 KB (8bpp, else 4bpp), each sent with one native blit: a whole 240x280 frame (67/34 KB)
++     often did not fit under the larger Settings menu, which then fell back to visible per-item copies (sweep,
++     hardware 2026-11-15). Keep 1500 blocks free. */
++  var m = process.memory(false), bs = m.blocksize||14, bh;
++  for (b=8; b>=4 && !F; b-=4) {
++    bh = Math.min(R.h, Math.max(options.h, Math.floor(17000*8/b/R.w)));
++    if (m.free - R.w*bh*b/8/bs > 1500) try { F = Graphics.createArrayBuffer(R.w, bh, b, {msb:true}); } catch (e) {}
++  }
++  if (!F) return false;
++  /* Panel g theme colours are RGB565 numbers, but a number given to an 8/4bpp canvas is a palette index: dark-blue
++     items came out cyan in the off-screen half of a menu (hardware 2026-11-15). Convert numbers to the canvas. */
++  var sc=F.setColor, sb=F.setBgColor, rs=F.reset, cv=n=>F.toColor(((n>>11)&31)/31,((n>>5)&63)/63,(n&31)/31);
++  F.setColor=function(c){ if (arguments.length==1 && typeof c=="number") sc.call(F,cv(c)); else sc.apply(F,arguments); return F; };
++  F.setBgColor=function(c){ if (arguments.length==1 && typeof c=="number") sb.call(F,cv(c)); else sb.apply(F,arguments); return F; };
++  F.reset=function(){ rs.apply(F,arguments); return F.setColor(g.theme.fg).setBgColor(g.theme.bg); };
++  b = F.getBPP();
++  pal = (global.__c16pal||(global.__c16pal={}))[b];
++  if (!pal) { // the canvas palette in RGB565, as C16Smart: one drawImage of all entries, once per load
++    var n=1<<b,t=Graphics.createArrayBuffer(n,1,b,{msb:true}),t16=Graphics.createArrayBuffer(n,1,16),i;
++    for (i=0;i<n;i++) t.setPixel(i,0,i);
++    t16.drawImage(t,0,0);
++    pal=new Uint16Array(n); for (i=0;i<n;i++) pal[i]=t16.getPixel(i,0);
++    __c16pal[b]=pal;
++  }
++  /* Several bands: blank the panel output (DISPOFF) while they are written, then show the finished menu at once.
++     Bands landing one after another were visible as a sweep on menu open and wake (hardware 2026-11-15). */
++  var hide = bh < R.h && lcd_spi_unbuf.display && Bangle.isLCDOn();
++  if (hide) lcd_spi_unbuf.display(false);
++  try {
++    for (var top=0; top<R.h; top+=bh) {
++      var h = Math.min(bh, R.h-top), a = YtoIdx(R.y+top), z = Math.min(YtoIdx(R.y+top+h-1),options.c-1), i;
++      F.reset().clear();
++      global.g = F;
++      try { for (i=a;i<=z;i++) { F.reset(); options.draw(i, {x:0,y:idxToY(i)-R.y-top,w:R.w,h:options.h}); } }
++      finally { global.g = G; }
++      lcd_spi_unbuf.blit(F.buffer,{w:R.w,h:bh,bpp:b,pal:pal,x1:0,y1:0,x2:R.w-1,y2:h-1,dx:R.x,dy:R.y+top,dw:R.w,dh:bh});
++    }
++  } finally { if (hide) lcd_spi_unbuf.display(true); } // never leave the panel blank
++  return true;
++};
++var draw = () => {
++  if (full()) return;
++  var G = g;
++  /* C16Smart surfaces (Bangle.js apps on the scaled 176x176 canvas) are buffered and copied to the panel in one pass
++     already: draw items straight in. A 16bpp item buffer drawImage'd into their 8bpp canvas landed RGB565 values as
++     palette indices (Health app menu cyan/blue, hardware 2026-11-15). */
++  if (G.c16geom) buf = undefined;
++  else if (!buf || buf.getWidth()!=R.w || buf.getHeight()!=options.h) {
++    buf = undefined;
++    try { buf = Graphics.createArrayBuffer(R.w, options.h, 16, {msb:true}); } catch (e) {} // low memory: draw direct
++  }
++  G.reset().setClipRect(R.x,R.y,R.x2,R.y2);
++  var a = YtoIdx(R.y);
++  var b = Math.min(YtoIdx(R.y2),options.c-1);
++  var y = idxToY(a);
++  if (y>R.y) G.clearRect(R.x,R.y,R.x2,y-1); // above the first item (negative scrollMin)
++  for (var i=a;i<=b;i++) {
++    y = idxToY(i);
++    if (buf) {
++      buf.reset().clear();
++      global.g = buf; // item draw functions use the global g
++      try { options.draw(i, {x:0,y:0,w:R.w,h:options.h}); } finally { global.g = G; }
++      G.drawImage(buf, R.x, y);
++    } else {
++      G.clearRect(R.x,y,R.x2,y+options.h-1);
++      options.draw(i, {x:R.x,y:y,w:R.w,h:options.h});
++    }
++  }
++  y = idxToY(b+1);
++  if (y<=R.y2) G.clearRect(R.x,y,R.x2,R.y2); // below the last item
++  G.setClipRect(0,0,G.getWidth()-1,G.getHeight()-1);
++};
++
++Bangle.setUI({
++  mode : "custom",
++  back : options.back,
++  remove : options.remove,
++  redraw : draw,
++  drag : e=>{
++    var dy = e.dy;
++    if (s.scroll - dy > menuScrollMax)
++      dy = s.scroll - menuScrollMax;
++    if (s.scroll - dy < menuScrollMin)
++      dy = s.scroll - menuScrollMin;
++    s.scroll -= dy;
++    var target = s.scroll &~1;
++    if (target == rScroll) return;
++    // hardware scroll is full-width only, and only for the panel g: on a scaled C16Smart canvas it shifted the wrong
++    // pixels (smeared Health app menu, hardware 2026-11-15), and that canvas redraws off screen anyway
++    if (g.c16geom || R.x>0 || R.x2<g.getWidth()-1) { rScroll = target; return draw(); }
++    // Steps of at most 16 rows (the hidden frame-memory rows below the panel): each step's new rows are drawn off
++    // screen, then g.flip() makes the panel scroll to a finished picture.
++    while (rScroll != target) {
++      var step = E.clip(target - rScroll, -16, 16), old = rScroll;
++      rScroll += step;
++      var d = old - rScroll; // >0: content moves down
++      g.reset().setClipRect(R.x,R.y,R.x2,R.y2).scroll(0,d);
++      if (d < 0) {
++        let y = Math.max(R.y2-(1-d), R.y);
++        g.setClipRect(R.x,y,R.x2,R.y2);
++        let i = YtoIdx(y);
++        y = idxToY(i);
++        while (y < R.y2) {
++          options.draw(i, {x:R.x,y:y,w:R.w,h:options.h});
++          i++;
++          y += options.h;
++        }
++      } else {
++        let y = Math.min(R.y+d, R.y2);
++        g.setClipRect(R.x,R.y,R.x2,y);
++        let i = YtoIdx(y);
++        y = idxToY(i);
++        while (y > R.y-options.h) {
++          options.draw(i, {x:R.x,y:y,w:R.w,h:options.h});
++          y -= options.h;
++          i--;
++        }
++      }
++      g.setClipRect(0,0,g.getWidth()-1,g.getHeight()-1);
++      g.flip();
++    }
++  }, touch : (_,e)=>{
++    if (e.y<R.y-4) return;
++    var i = YtoIdx(e.y);
++    let yAbs = (e.y + rScroll - R.y);
++    let yInElement = yAbs - i*options.h;
++    //print("     ",idxToY(i));
++    if (e.y>R.y2-12 && idxToY(i)>R.y2-12) { // 12px from bottom
++      /* If the bottom-most item is only just showing and we
++      tap on it, choose the one above instead */
++      i--;
++      yInElement=options.h-1;
++    }
++    if ((menuScrollMin<0 || i>=0) && i<options.c){
++      //console.log("Press ",e.y,i,yInElement);
++      options.select(i, {x:e.x, y:yInElement, type:e.type});
++    }
++  }
++});
++
++var menuShowing = false;
++var R = options.rect||Bangle.appRect;
++var Y = R.y;
++var n = Math.ceil(R.h/options.h);
++var menuScrollMin = 0|options.scrollMin;
++var menuScrollMax = options.h*options.c - R.h;
++if (menuScrollMax<menuScrollMin) menuScrollMax=menuScrollMin;
++
++function idxToY(i) {
++  return i*options.h + R.y - rScroll;
++}
++function YtoIdx(y) {
++  return Math.floor((y + rScroll - R.y)/options.h);
++}
++
++var s = {
++  scroll : E.clip(0|options.scroll,menuScrollMin,menuScrollMax),
++  draw : draw, drawItem : i => {
++    var y = idxToY(i);
++    g.reset().setClipRect(R.x,Math.max(y,R.y),R.x2,Math.min(y+options.h,R.y2));
++    options.draw(i, {x:R.x,y:y,w:R.w,h:options.h});
++    g.setClipRect(0,0,g.getWidth()-1,g.getHeight()-1);
++  }, isActive : () => Bangle.uiRedraw == draw
++};
++var rScroll = s.scroll&~1; // rendered menu scroll (we only shift by 2 because of dither)
++s.draw(); // draw the full scroller
++g.flip(); // force an update now to make this snappier
++return s;
++})

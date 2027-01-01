@@ -1,0 +1,59 @@
+C16-Patch: 0015-c16-spim3-idle-off
+Purpose: Save the current SPIM3 keeps drawing after use (nRF52840 anomaly 195). The display is on SPIM3 (patch 0006) through lcd_spi_unbuf, which left it enabled for ever; upstream works around it only in lcd_spilcd.c. SPIM3 is now enabled by any send and switched off, with the anomaly's 0x4002F004 write, each time the CPU sleeps and no transfer runs.
+Upstream-Files: targets/nrf5x/jshardware.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0006-c16-spim3-high-drive
+Hardware: ST7789 on SPIM3
+Verify: build gate; on hardware the display keeps working after the screen has been off and while animating; battery drain
+
+diff --git a/targets/nrf5x/jshardware.c b/targets/nrf5x/jshardware.c
+index f232cd5d0..a8d3c1264 100644
+--- a/targets/nrf5x/jshardware.c
++++ b/targets/nrf5x/jshardware.c
+@@ -2148,6 +2148,22 @@ void jshSPISetup(IOEventFlags device, JshSPIInfo *inf) {
+ #endif
+ }
+ 
++#if defined(ESPR_USE_SPI3) && SPI_ENABLED
++/* nRF52840 anomaly 195: SPIM3 keeps drawing current once used. As upstream's lcd_spilcd.c does, it is enabled for
++ * transfers only: any send enables it, jshSleep switches it off (ENABLE=0, then the 0x4002F004 write). */
++static void spi3Wake() {
++  if (!NRF_SPIM3->ENABLE) NRF_SPIM3->ENABLE = SPIM_ENABLE_ENABLE_Enabled;
++}
++static void spi3Sleep() {
++  if (!NRF_SPIM3->ENABLE || spi0Sending) return;
++  NRF_SPIM3->ENABLE = 0;
++  *(volatile uint32_t *)0x4002F004 = 1;
++}
++#else
++#define spi3Wake()
++#define spi3Sleep()
++#endif
++
+ /** Send data through the given SPI device (if data>=0), and return the result
+  * of the previous send (or -1). If data<0, no data is sent and the function
+  * waits for data to be returned */
+@@ -2185,6 +2201,7 @@ int jshSPISend(IOEventFlags device, int data) {
+ #else // For newer nRF parts we can just use the API directly
+   uint8_t tx = (uint8_t)data;
+   uint8_t rx = 0;
++  spi3Wake();
+   spi0Sending = true;
+   uint32_t err_code = nrf_drv_spi_transfer(&spi0, &tx, 1, &rx, 1);
+   if (err_code == NRF_ERROR_BUSY) {
+@@ -2233,6 +2250,7 @@ bool jshSPISendMany(IOEventFlags device, unsigned char *tx, unsigned char *rx, s
+ #endif
+   jshSPIWait(device);
+   if (jspIsInterrupted()) return false;
++  spi3Wake();
+   spi0Sending = true;
+ 
+   size_t c = count;
+@@ -2853,6 +2871,7 @@ bool jshSleep(JsSysTime timeUntilWake) {
+     jstSetWakeUp(timeUntilWake);
+ #endif
+   }
++  spi3Sleep();
+   jsiSetSleep(JSI_SLEEP_ASLEEP);
+   while (!jshHadEventDuringSleep) {
+ #ifdef NRF52_SERIES

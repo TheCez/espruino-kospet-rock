@@ -1,0 +1,21 @@
+C16-Patch: 0014-c16-idle-ble-interval
+Purpose: Let the board choose the idle BLE connection interval (upstream: fixed 200 ms). C16.py sets 500 ms: fewer radio wake-ups while the phone link is idle; any traffic still switches to 7.5 ms.
+Upstream-Files: targets/nrf5x/bluetooth.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Hardware: none (radio timing)
+Verify: build gate; NRF.getSecurityStatus().connectionInterval is ~400 (x1.25 ms) after 30 s idle
+
+diff --git a/targets/nrf5x/bluetooth.c b/targets/nrf5x/bluetooth.c
+index 6d425c947..86e722331 100644
+--- a/targets/nrf5x/bluetooth.c
++++ b/targets/nrf5x/bluetooth.c
+@@ -219,7 +219,9 @@ uint16_t nuxTxBufLength = 0;
+  * or two.
+  */
+ #ifdef DYNAMIC_INTERVAL_ADJUSTMENT
++#ifndef BLE_DYNAMIC_INTERVAL_LOW_RATE
+ #define BLE_DYNAMIC_INTERVAL_LOW_RATE 200 // connection interval when idle (milliseconds)
++#endif
+ #define BLE_DYNAMIC_INTERVAL_HIGH_RATE 7.5 // connection interval when not idle (milliseconds) - 7.5ms is fastest possible
+ #define BLE_DEFAULT_HIGH_INTERVAL true
+ #define DEFAULT_PERIPH_MAX_CONN_INTERVAL BLE_DYNAMIC_INTERVAL_HIGH_RATE // highest possible on connect

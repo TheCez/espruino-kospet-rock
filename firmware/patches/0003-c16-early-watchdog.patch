@@ -1,0 +1,38 @@
+C16-Patch: 0003-c16-early-watchdog
+Purpose: Boot-hang recovery. (1) Start the 5 s hardware watchdog as the first statement of jshInit. The Rock's community bootloader (fanoush nrf5x_dfu at 0xF8000) only kicks a running watchdog (Nordic nrf_bootloader_wdt, disassembly 0xfcd48: RUNSTATUS check, RR write) and never starts one; upstream starts it at the end of Bangle init or only on E.enableWatchdog, so any earlier hang (release a728b78: LFXO wait) was unrecoverable without draining the battery. (2) jshKickWatchDog ignores every kick while BTN1 and BTN2 are both held, so the combo forces a reset from any state where kicks still happen (idle auto-kick, E.kickWatchdog, flash erase loops, Bangle poll). After the reset the bootloader sees BTN1 held; releasing within ~2.5 s enters DfuTarg.
+Upstream-Files: targets/nrf5x/jshardware.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: none. Enabled by -DC16_EARLY_WATCHDOG (board file); requires BTN1_PININDEX and BTN2_PININDEX.
+Hardware: nRF52840 WDT (forces LFRC when no LFCLK runs). BTN1 P0.26 and BTN2 P0.46 read 1 when pressed (fanoush pin table).
+Verify: tools/build_firmware.sh gate: in main, the watchdog CRV (0x28000) store precedes the LFCLKSRC store
+
+diff --git a/targets/nrf5x/jshardware.c b/targets/nrf5x/jshardware.c
+index 2036a3395..043ec9c7e 100644
+--- a/targets/nrf5x/jshardware.c
++++ b/targets/nrf5x/jshardware.c
+@@ -861,6 +861,13 @@ void jshResetPeripherals() {
+ 
+ void jshInit() {
+   ret_code_t err_code;
++#ifdef C16_EARLY_WATCHDOG
++  /* C16: the Rock's bootloader only kicks a running watchdog, it never starts one.
++   * Start it before anything that could hang (clocks, BLE stack, flash, LCD, boot JS).
++   * It runs from the forced LFRC even if a later LFCLK start never completes.
++   * Later jshEnableWatchDog calls (Bangle init, E.enableWatchdog) are no-ops for the period. */
++  jshEnableWatchDog(5);
++#endif
+ 
+   // Setup system time offsets if data in lastSystemTime
+   // seems to be valid (RTC1 will be 0 at this point)
+@@ -1767,6 +1774,11 @@ void jshEnableWatchDog(JsVarFloat timeout) {
+ void jshKickWatchDog() {
+ #ifdef ESPR_DISABLE_KICKWATCHDOG_PIN // if this pin is asserted, don't kick the watchdog
+   if (jshPinGetValue(ESPR_DISABLE_KICKWATCHDOG_PIN)) return;
++#endif
++#ifdef C16_EARLY_WATCHDOG
++  // C16 recovery combo for every kick path (idle auto-kick, E.kickWatchdog, flash loops, Bangle poll):
++  // holding BTN1+BTN2 stops kicks -> reset within 5s -> bootloader sees BTN1 -> release for DfuTarg.
++  if (jshPinGetValue(BTN1_PININDEX) && jshPinGetValue(BTN2_PININDEX)) return;
+ #endif
+   NRF_WDT->RR[0] = 0x6E524635;
+ }

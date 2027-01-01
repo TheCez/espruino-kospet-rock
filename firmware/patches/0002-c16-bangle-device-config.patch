@@ -1,0 +1,200 @@
+C16-Patch: 0002-c16-bangle-device-config
+Purpose: Integrate C16 hardware into native Bangle: lcd_spi_unbuf as graphicsInternal (init, idle flip, sleep/wake), CST816S IRQ D32 + gesture enable + X/Y calibration, SC7A20 accelerometer init/poll/off feeding upstream step counter and accel events. Battery: 8-sample average + smoothing in getBattery (percent curve and batFullVoltage calibration are upstream). UI: C16 is a 2-button touch watch, so it uses the Bangle.js 2 E.showMenu/showPrompt/showScroller/setUI (not Bangle.js 1 button variants).
+Upstream-Files: libs/banglejs/jswrap_bangle.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0001-c16-st7789-lcd (lcd_spi_unbuf_flip, lcd_spi_unbuf_command)
+Hardware: I2C D14/D15: CST816S 0x15 (IRQ D32, RST D39), SC7A20 0x18 (INT1 D16); BTN1 D26 home, BTN2 D46 (from Jeffmer ROCK runtime; unverified with this firmware)
+Verify: tools/build_firmware.sh; preprocessed jswrap_bangle.c contains lcd_spi_unbuf_init, touch IRQ watch on pin 32, SC7A20 poll
+
+diff --git a/libs/banglejs/jswrap_bangle.c b/libs/banglejs/jswrap_bangle.c
+index 6a989ae51..4efe7f4f1 100644
+--- a/libs/banglejs/jswrap_bangle.c
++++ b/libs/banglejs/jswrap_bangle.c
+@@ -720,6 +720,21 @@ Bangle.on('midnight', function() {
+ // =========================================================================
+ //                                            DEVICE SPECIFIC CONFIG
+ 
++#ifdef C16_OPEN
++// Kospet Rock / C16. Hardware facts from the working Jeffmer/WatchApps ROCK runtime.
++#include "lcd_spi_unbuf.h" // display: direct RGB565, no framebuffer
++#ifndef EMULATED
++JshI2CInfo i2cInternal; // touch (CST816S 0x15) and accelerometer (SC7A20 0x18) share D14/D15
++#define ACCEL_I2C &i2cInternal
++#define TOUCH_I2C &i2cInternal
++#endif
++#define HOME_BTN 1
++#define DEFAULT_LCD_POWER_TIMEOUT 10000
++#define DEFAULT_BACKLIGHT_TIMEOUT 10000 // = lock = LCD power: dark always means locked, so a touch always wakes
++#define DEFAULT_LOCK_TIMEOUT 10000
++#define TOUCH_DEVICE_RANGE 240 // CST816S reports panel pixels: X 0..239 (Y range set in init)
++#endif
++
+ #ifdef BANGLEJS3
+ #ifndef EMULATED
+ JshI2CInfo i2cInternal;
+@@ -1244,6 +1259,9 @@ void jswrap_banglejs_pwrBacklight(bool on) {
+ }
+ 
+ void graphicsInternalFlip() {
++#ifdef C16_OPEN
++  lcd_spi_unbuf_flip(); // flush the pending SPI chunk; pixels are already on the panel
++#endif
+ #ifdef USE_LCD_MEMLCD
+   lcdMemLCD_flip(&graphicsInternal);
+ #endif
+@@ -1690,6 +1708,10 @@ bool hasAccelData;
+   // clear the IRQ flags
+   jsi2cReadReg(ACCEL_I2C, ACCEL_ADDR, KX126_INT_REL, 1, buf);
+ #endif
++#ifdef ACCEL_DEVICE_SC7A20
++  jsi2cReadReg(ACCEL_I2C, ACCEL_ADDR, 0x27, 1, buf); // STATUS_REG
++  hasAccelData = (buf[0]&8) != 0; // ZYXDA
++#endif
+ #ifdef ACCEL_DEVICE_LSM6DSOTR
+   jsi2cReadReg(ACCEL_I2C, ACCEL_ADDR, 0x1E, 1, buf); // STATUS_REG
+   hasAccelData = (buf[0]&1) != 0; // XLDA (Accelerometer Data Available)
+@@ -1700,6 +1722,8 @@ bool hasAccelData;
+     jsi2cReadReg(ACCEL_I2C, ACCEL_ADDR, KX126_XOUT_L, 6, buf);
+ #elif ACCEL_DEVICE_LSM6DSOTR
+     jsi2cReadReg(ACCEL_I2C, ACCEL_ADDR, 0x28, 6, buf);
++#elif defined(ACCEL_DEVICE_SC7A20)
++    jsi2cReadReg(ACCEL_I2C, ACCEL_ADDR, 0xA8, 6, buf); // OUT_X_L.., auto-increment (MSB of reg)
+ #else
+     jsi2cReadReg(ACCEL_I2C, ACCEL_ADDR, 6, 6, buf);
+ #endif
+@@ -2309,6 +2333,10 @@ static void jswrap_banglejs_setLCDPowerController(bool isOn) {
+     lcdCmd_SPILCD(0x10, 0, NULL); // SLPIN - for GC9A01, it takes 120ms to get into sleep mode after sending SPLIN
+   }
+ #endif
++#ifdef C16_OPEN
++  if (isOn) { lcd_spi_unbuf_command(0x11); jshDelayMicroseconds(5000); lcd_spi_unbuf_command(0x29); } // SLPOUT, DISPON
++  else { lcd_spi_unbuf_command(0x28); jshDelayMicroseconds(20); lcd_spi_unbuf_command(0x10); } // DISPOFF, SLPIN
++#endif
+ #ifdef LCD_EN
+   jshPinOutput(LCD_EN,isOn); // enable off
+ #endif
+@@ -3317,7 +3345,24 @@ JsVarInt jswrap_banglejs_getBattery() {
+   }
+ #endif
+ #if defined(BAT_PIN_VOLTAGE) && !defined(EMULATED)
++#ifdef C16_OPEN
++  // C16: average 8 SAADC reads (ratiometric to VDD), then smooth across calls so
++  // load transients (BLE, motor) don't make the percentage jump. Reset the filter
++  // when the charger state changes; ignore invalid reads.
++  static JsVarFloat c16BatFiltered = -1;
++  static bool c16BatCharging = false;
++  JsVarFloat v = 0;
++  for (int i=0;i<8;i++) v += jshPinAnalog(BAT_PIN_VOLTAGE);
++  v /= 8;
++  if (!isfinite(v) || v<=0) return batteryLastValue;
++  bool c16Charging = !jshPinGetValue(BAT_PIN_CHARGING);
++  if (c16BatFiltered<0 || c16Charging!=c16BatCharging) c16BatFiltered = v;
++  else c16BatFiltered += (v-c16BatFiltered)*0.25;
++  c16BatCharging = c16Charging;
++  v = c16BatFiltered;
++#else
+   JsVarFloat v = jshPinAnalog(BAT_PIN_VOLTAGE);
++#endif
+ 
+ #ifdef ESPR_BATTERY_FULL_VOLTAGE
+   // a configurable 'battery full voltage' is available
+@@ -4284,6 +4329,9 @@ NO_INLINE void jswrap_banglejs_hwinit() {
+ #endif
+ #if defined(LCD_CONTROLLER_ST7789V) || defined(LCD_CONTROLLER_ST7735) || defined(LCD_CONTROLLER_GC9A01)
+   graphicsInternal.data.type = JSGRAPHICSTYPE_SPILCD;
++#endif
++#ifdef C16_OPEN
++  graphicsInternal.data.type = JSGRAPHICSTYPE_LCD_SPI_UNBUF;
+ #endif
+   graphicsInternal.data.flags = 0;
+ #ifdef DTNO1_F5
+@@ -4299,6 +4347,9 @@ NO_INLINE void jswrap_banglejs_hwinit() {
+ #endif
+ #if defined(LCD_CONTROLLER_ST7789V) || defined(LCD_CONTROLLER_ST7735) || defined(LCD_CONTROLLER_GC9A01)
+   lcdInit_SPILCD(&graphicsInternal);
++#endif
++#ifdef C16_OPEN
++  lcd_spi_unbuf_init(&graphicsInternal); // SPI1 32MHz, reset, RGB565 init (lcd_spilcd_info.h)
+ #endif
+   graphicsSetCallbacks(&graphicsInternal);
+   // set default graphics themes - before we even start to load settings.json
+@@ -4325,6 +4376,17 @@ NO_INLINE void jswrap_banglejs_init() {
+   channel = jshPinWatch(TOUCH_PIN_IRQ, true, JSPW_NONE);
+   if (channel!=EV_NONE) jshSetEventCallback(channel, jswrap_banglejs_touchHandler);
+ #endif
++#endif
++#if defined(C16_OPEN) && !defined(EMULATED)
++  if (firstRun) {
++    // Jeffmer ROCK cst816s.js: >=50ms after reset (hwinit), then IrqCtl=0x11 to report gestures/touches
++    jshDelayMicroseconds(50000);
++    jsi2cWriteReg(TOUCH_I2C, TOUCH_ADDR, 0xFA, 0x11);
++    touchMaxY = 280; // calibration: CST816S Y is 0..279 (override via setting.json "touch")
++  }
++  jshSetPinShouldStayWatched(TOUCH_PIN_IRQ,true);
++  channel = jshPinWatch(TOUCH_PIN_IRQ, true, JSPW_NONE);
++  if (channel!=EV_NONE) jshSetEventCallback(channel, jswrap_banglejs_touchHandler);
+ #endif
+ 
+   bool recoveryMode = false;
+@@ -4622,6 +4684,17 @@ NO_INLINE void jswrap_banglejs_init() {
+     jswrap_banglejs_accelWr(KX126_CNTL1,KX126_CNTL1_DRDYE|KX126_CNTL1_GSEL_4G|KX126_CNTL1_TDTE); // CNTL1 - standby mode, low power, enable "data ready" interrupt, 4g, enable tap, disable tilt & pedometer (for now)
+     jswrap_banglejs_accelWr(KX126_CNTL1,KX126_CNTL1_DRDYE|KX126_CNTL1_GSEL_4G|KX126_CNTL1_TDTE|KX126_CNTL1_PC1); // CNTL1 - same as above but change from standby to operating mode
+ #endif
++#ifdef ACCEL_DEVICE_SC7A20
++    // Jeffmer ROCK accel_step.js sequence; CTRL_REG4 uses +-4g (FS=01) so 1g ~= 8192 like Bangle.js 2
++    jswrap_banglejs_accelWr(0x20,0x47); // CTRL_REG1: 50Hz, XYZ enabled
++    jswrap_banglejs_accelWr(0x21,0x00); // CTRL_REG2: high-pass off
++    jswrap_banglejs_accelWr(0x22,0x40); // CTRL_REG3: IA1 on INT1 (D16)
++    jswrap_banglejs_accelWr(0x23,0x98); // CTRL_REG4: BDU, +-4g, high resolution
++    jswrap_banglejs_accelWr(0x24,0x00); // CTRL_REG5: no latch
++    jswrap_banglejs_accelWr(0x32,0x10); // INT1_THS
++    jswrap_banglejs_accelWr(0x33,0x01); // INT1_DURATION
++    jswrap_banglejs_accelWr(0x30,0x02); // INT1_CFG: XH
++#endif
+ #ifdef ACCEL_DEVICE_LSM6DSOTR
+     // Software Reset (Bit 0 of CTRL3_C = 1)
+     // Clears any leftover configurations from previous boots
+@@ -6135,6 +6208,9 @@ static void jswrap_banglejs_periph_off() {
+ #ifdef ACCEL_DEVICE_KX126
+   jswrap_banglejs_accelWr(KX126_CNTL1,0); // CNTL1 Off (top bit)
+ #endif
++#ifdef ACCEL_DEVICE_SC7A20
++  jswrap_banglejs_accelWr(0x20, 0x00); // CTRL_REG1 ODR=0: power down
++#endif
+ #ifdef ACCEL_DEVICE_LSM6DSOTR
+   // Set ODR_XL bits [7:4] to 0000 in CTRL1_XL (0x10)
+   // This powers down the accelerometer (drops current draw to ~3 µA)
+@@ -6817,7 +6893,7 @@ To remove the scroller, just call `E.showScroller()`
+ /*JSON{
+     "type" : "staticmethod", "class" : "E", "name" : "showMenu", "patch":true,
+     "generate_js" : "libs/js/banglejs/E_showMenu_Bangle2.min.js",
+-    "#if" : "defined(BANGLEJS) && defined(BANGLEJS_Q3)"
++    "#if" : "defined(BANGLEJS) && (defined(BANGLEJS_Q3) || defined(C16_OPEN))"
+ }
+ */
+ /*JSON{
+@@ -6829,13 +6905,13 @@ To remove the scroller, just call `E.showScroller()`
+ /*JSON{
+     "type" : "staticmethod", "class" : "E", "name" : "showPrompt", "patch":true,
+     "generate_js" : "libs/js/banglejs/E_showPrompt_Bangle2.min.js",
+-    "#if" : "defined(BANGLEJS) && defined(BANGLEJS_Q3)"
++    "#if" : "defined(BANGLEJS) && (defined(BANGLEJS_Q3) || defined(C16_OPEN))"
+ }
+ */
+ /*JSON{
+     "type" : "staticmethod", "class" : "E", "name" : "showScroller", "patch":true,
+     "generate_js" : "libs/js/banglejs/E_showScroller_Bangle2.min.js",
+-    "#if" : "defined(BANGLEJS) && defined(BANGLEJS_Q3)"
++    "#if" : "defined(BANGLEJS) && (defined(BANGLEJS_Q3) || defined(C16_OPEN))"
+ }
+ */
+ 
+@@ -7055,7 +7131,7 @@ with a swipe by using:
+ /*JSON{
+     "type" : "staticmethod", "class" : "Bangle", "name" : "setUI", "patch":true,
+     "generate_js" : "libs/js/banglejs/Bangle_setUI_Bangle2.min.js",
+-    "#if" : "defined(BANGLEJS) && defined(BANGLEJS_Q3)"
++    "#if" : "defined(BANGLEJS) && (defined(BANGLEJS_Q3) || defined(C16_OPEN))"
+ }
+ */
+ /*JSON{

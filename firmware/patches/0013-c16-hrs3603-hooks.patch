@@ -1,0 +1,57 @@
+C16-Patch: 0013-c16-hrs3603-hooks
+Purpose: Connect the HRS3603 heart-rate driver (firmware/native/c16_hrs3603.c) to the Bangle code: the shared sensor-bus lock is callable from it, a batch whose interrupt found the bus busy is read when the bus is released, it receives every accelerometer reading (motion cancelling, "moved since"), and it stops when JS restarts. Replaces the 25 Hz sampler (old patch 0008).
+Upstream-Files: libs/banglejs/jswrap_bangle.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0009-c16-shared-i2c-bus
+Hardware: HRS3603 at 0x44 on D14/D15, interrupt P1.08 (D40)
+Verify: build gate; tests/hrs-native.test.js; on hardware the Heart Rate app shows a bpm within ~10 s at ~16 Hz
+
+diff --git a/libs/banglejs/jswrap_bangle.c b/libs/banglejs/jswrap_bangle.c
+index deab25c3c..8f44b558c 100644
+--- a/libs/banglejs/jswrap_bangle.c
++++ b/libs/banglejs/jswrap_bangle.c
+@@ -14,6 +14,9 @@
+  * ----------------------------------------------------------------------------
+  */
+ 
++#if defined(C16_OPEN) && !defined(EMULATED)
++#include "c16_hrs3603.h"
++#endif
+ #include "jswrap_bangle.h"
+ #ifdef BANGLEJS3
+ #include "jswrap_bangle3.h"
+@@ -1037,11 +1040,12 @@ bool i2cBusy;
+  * saw no motion (hardware 2026-11-15: getAccel constant for 20 s while the wrist moved). Every bus user now takes
+  * i2cBusy atomically; a touch IRQ that finds the bus busy is deferred to whoever releases it. */
+ static volatile bool c16TouchPending;
+-static bool c16BusTake() { jshInterruptOff(); bool ok = !i2cBusy; if (ok) i2cBusy = true; jshInterruptOn(); return ok; }
++bool c16BusTake() { jshInterruptOff(); bool ok = !i2cBusy; if (ok) i2cBusy = true; jshInterruptOn(); return ok; }
+ static void c16TouchRead();
+-static void c16BusRelease() {
++void c16BusRelease() {
+   i2cBusy = false;
+   while (c16TouchPending && c16BusTake()) { c16TouchPending = false; c16TouchRead(); i2cBusy = false; }
++  c16hrs_bus_free(); // a heart-rate batch that found the bus busy
+ }
+ /// SC7A20 register setup (as at boot), also used to recover a sensor that stopped updating
+ static void c16AccelInit() {
+@@ -1828,6 +1832,9 @@ bool hasAccelData;
+     acc.x = newx;
+     acc.y = newy;
+     acc.z = newz;
++#if defined(C16_OPEN) && !defined(EMULATED)
++    c16hrs_accel(acc.x, acc.y, acc.z, pollInterval); // motion cancelling and "moved since"
++#endif
+     accMagSquared = acc.x*acc.x + acc.y*acc.y + acc.z*acc.z;
+     accDiff = int_sqrt32(dx*dx + dy*dy + dz*dz);
+     // save history
+@@ -5014,6 +5021,9 @@ NO_INLINE void jswrap_banglejs_init() {
+   "generate" : "jswrap_banglejs_kill"
+ }*/
+ void jswrap_banglejs_kill() {
++#if defined(C16_OPEN) && !defined(EMULATED)
++  c16hrs_stop();
++#endif
+ #ifdef NRF52_SERIES
+ #ifdef BANGLEJS_F18
+   app_timer_stop(m_backlight_on_timer_id);

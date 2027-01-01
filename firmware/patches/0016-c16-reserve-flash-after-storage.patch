@@ -1,0 +1,58 @@
+C16-Patch: 0016-c16-reserve-flash-after-storage
+Purpose: Keep every write and erase out of the external flash behind Storage. The Rock can be switched between Espruino and PebbleOS: Storage has the first 2 MiB (firmware/board/C16.py), PebbleOS keeps its assets and data in the rest. Reading the rest stays possible; writing or erasing it throws, Flash.getFree() doesn't offer it, and the whole-chip erase can't happen. Inactive on boards whose Storage fills the external flash.
+Upstream-Files: targets/nrf5x/jshardware.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: none
+Hardware: external SPI flash
+Verify: build gate (2 MiB and the guard are in the binary); on hardware PebbleOS's data survives Storage.eraseAll()
+
+diff --git a/targets/nrf5x/jshardware.c b/targets/nrf5x/jshardware.c
+index a8d3c1264..59787a054 100644
+--- a/targets/nrf5x/jshardware.c
++++ b/targets/nrf5x/jshardware.c
+@@ -2500,6 +2500,20 @@ static void addFlashArea(JsVar *jsFreeFlash, uint32_t addr, uint32_t length) {
+   jsvArrayPushAndUnLock(jsFreeFlash, jsArea);
+ }
+ 
++#if defined(SPIFLASH_BASE) && SPIFLASH_BASE==FLASH_SAVED_CODE_START && FLASH_SAVED_CODE_LENGTH<SPIFLASH_LENGTH
++/* C16: Storage has the first part of the external flash, the rest holds another system's data (PebbleOS). It can be
++ * read, but no write or erase may ever reach it, and it isn't offered as free. */
++#define SPIFLASH_RESERVED_AFTER_STORAGE
++static bool spiFlashReserved(uint32_t addr, uint32_t len) {
++  uint32_t end = FLASH_SAVED_CODE_START+FLASH_SAVED_CODE_LENGTH;
++  if (addr <= end && len <= end-addr) return false;
++  jsExceptionHere(JSET_ERROR, "Flash after Storage is reserved");
++  return true;
++}
++#else
++#define spiFlashReserved(ADDR,LEN) false
++#endif
++
+ JsVar *jshFlashGetFree() {
+   JsVar *jsFreeFlash = jsvNewEmptyArray();
+   if (!jsFreeFlash) return 0;
+@@ -2520,7 +2534,7 @@ JsVar *jshFlashGetFree() {
+   // add SPI FLASH below code start
+   addFlashArea(jsFreeFlash, SPIFLASH_BASE, FLASH_SAVED_CODE_START-SPIFLASH_BASE);
+ #endif
+-#if (FLASH_SAVED_CODE_START+FLASH_SAVED_CODE_LENGTH) < (SPIFLASH_BASE+SPIFLASH_LENGTH)
++#if (FLASH_SAVED_CODE_START+FLASH_SAVED_CODE_LENGTH) < (SPIFLASH_BASE+SPIFLASH_LENGTH) && !defined(SPIFLASH_RESERVED_AFTER_STORAGE)
+   // add SPI flash space between code end and end of flash
+   addFlashArea(jsFreeFlash, (FLASH_SAVED_CODE_START+FLASH_SAVED_CODE_LENGTH), (SPIFLASH_BASE+SPIFLASH_LENGTH)-(FLASH_SAVED_CODE_START+FLASH_SAVED_CODE_LENGTH));
+ #endif
+@@ -2547,6 +2561,7 @@ void jshFlashErasePage(uint32_t addr) {
+ bool jshFlashErasePages(uint32_t addr, uint32_t byteLength) {
+ #ifdef SPIFLASH_BASE
+   if ((addr >= SPIFLASH_BASE) && (addr < (SPIFLASH_BASE+SPIFLASH_LENGTH))) {
++    if (spiFlashReserved(addr, byteLength)) return false;
+     addr &= 0xFFFFFF;
+ #ifdef SPIFLASH_SLEEP_CMD
+     if (!spiFlashAwake) spiFlashWakeUp();
+@@ -2685,6 +2700,7 @@ void jshFlashWrite(void * buf, uint32_t addr, uint32_t len) {
+   //jsiConsolePrintf("\njshFlashWrite 0x%x addr 0x%x -> 0x%x, len %d\n", *(uint32_t*)buf, (uint32_t)buf, addr, len);
+ #ifdef SPIFLASH_BASE
+   if ((addr >= SPIFLASH_BASE) && (addr < (SPIFLASH_BASE+SPIFLASH_LENGTH))) {
++    if (spiFlashReserved(addr, len)) return;
+     addr &= 0xFFFFFF;
+ #ifdef SPIFLASH_SLEEP_CMD
+     if (!spiFlashAwake) spiFlashWakeUp();

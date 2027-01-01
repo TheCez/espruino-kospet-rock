@@ -1,0 +1,144 @@
+C16-Patch: 0004-c16-boot-trace
+Purpose: Boot breadcrumbs for hardware debugging without a debugger. With -DC16_BOOT_TRACE, jshInit and Bangle hwinit/init write a stage number to POWER->GPREGRET2 (0x40000520), and a HardFault handler sets bit 7 and waits for the watchdog. GPREGRET2 survives watchdog and soft resets (not power-on). The Rock bootloader only touches GPREGRET (0x51c; disassembly 0xf8292/0xfc9c0), and Espruino and S140 don't use GPREGRET2. C16 Safe shows the value, so a reset-looping image can be diagnosed by reflashing C16 Safe. Stages: 01 jshInit; 10 hwinit; 11 I2C; 12 touch reset; 13 before LCD init; 14 LCD init done; 15 first fill (hwinit end); 20 Bangle init; 21/22 touch 0xFA write; 23/24 SC7A20 init; 25 before poll timer; 26 poll timer running (watchdog kicked from then on).
+Upstream-Files: libs/banglejs/jswrap_bangle.c targets/nrf5x/jshardware.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0002-c16-bangle-device-config (context), 0003-c16-early-watchdog (context)
+Hardware: nRF52840 POWER.GPREGRET2
+Verify: after a failed boot, flash C16 Safe and read "Last boot" on its screen, or peek32(0x40000520)
+
+diff --git a/libs/banglejs/jswrap_bangle.c b/libs/banglejs/jswrap_bangle.c
+index 4efe7f4f1..f27867966 100644
+--- a/libs/banglejs/jswrap_bangle.c
++++ b/libs/banglejs/jswrap_bangle.c
+@@ -720,6 +720,13 @@ Bangle.on('midnight', function() {
+ // =========================================================================
+ //                                            DEVICE SPECIFIC CONFIG
+ 
++#if defined(C16_BOOT_TRACE) && !defined(EMULATED)
++// Boot breadcrumbs in POWER->GPREGRET2 (0x40000520): kept across watchdog/soft resets, untouched by the Rock
++// bootloader and SoftDevice. C16 Safe shows the last value after a failed boot. Bit 7 = HardFault.
++#define C16_STAGE(n) (*(volatile uint32_t*)0x40000520 = (uint32_t)(n))
++#else
++#define C16_STAGE(n)
++#endif
+ #ifdef C16_OPEN
+ // Kospet Rock / C16. Hardware facts from the working Jeffmer/WatchApps ROCK runtime.
+ #include "lcd_spi_unbuf.h" // display: direct RGB565, no framebuffer
+@@ -4212,6 +4219,7 @@ NO_INLINE void jswrap_banglejs_setTheme() {
+   "generate" : "jswrap_banglejs_hwinit"
+ }*/
+ NO_INLINE void jswrap_banglejs_hwinit() {
++  C16_STAGE(0x10);
+   // Hardware init that we only do the very first time we start
+ #ifdef BANGLEJS_F18
+   jshPinOutput(18,0); // what's this?
+@@ -4267,12 +4275,14 @@ NO_INLINE void jswrap_banglejs_hwinit() {
+   i2cInternal.clockStretch = false;
+   jsi2cSetup(&i2cInternal);
+ #endif // BANGLEJS_Q3/ACCEL_PIN_SDA
++  C16_STAGE(0x11); // I2C set up
+ #if TOUCH_DEVICE_CST816S
+   // Touch init
+   jshPinOutput(TOUCH_PIN_RST, 0);
+   jshDelayMicroseconds(1000);
+   jshPinOutput(TOUCH_PIN_RST, 1);
+ #endif
++  C16_STAGE(0x12); // touch reset done
+ #ifdef BANGLEJS_Q3
+   // Ensure peripherals are forced off (GPIO can be open drain)
+   jswrap_banglejs_pwrHRM(false); // HRM off
+@@ -4349,12 +4359,15 @@ NO_INLINE void jswrap_banglejs_hwinit() {
+   lcdInit_SPILCD(&graphicsInternal);
+ #endif
+ #ifdef C16_OPEN
++  C16_STAGE(0x13); // before LCD init (SPI setup, reset, init table)
+   lcd_spi_unbuf_init(&graphicsInternal); // SPI1 32MHz, reset, RGB565 init (lcd_spilcd_info.h)
++  C16_STAGE(0x14); // LCD init done
+ #endif
+   graphicsSetCallbacks(&graphicsInternal);
+   // set default graphics themes - before we even start to load settings.json
+   jswrap_banglejs_setTheme();
+   graphicsFillRect(&graphicsInternal, 0,0,LCD_WIDTH-1,LCD_HEIGHT-1,graphicsTheme.bg);
++  C16_STAGE(0x15); // first full-screen fill done = hwinit end
+ }
+ 
+ /*JSON{
+@@ -4364,6 +4377,7 @@ NO_INLINE void jswrap_banglejs_hwinit() {
+ NO_INLINE void jswrap_banglejs_init() {
+   IOEventFlags channel;
+   bool firstRun = jsiStatus & JSIS_FIRST_BOOT; // is this the first time jswrap_banglejs_init was called?
++  C16_STAGE(0x20);
+ 
+ #if defined(VIBRATE_PIN) && !defined(EMULATED)
+   // turn vibrate off every time Bangle is reset
+@@ -4381,7 +4395,9 @@ NO_INLINE void jswrap_banglejs_init() {
+   if (firstRun) {
+     // Jeffmer ROCK cst816s.js: >=50ms after reset (hwinit), then IrqCtl=0x11 to report gestures/touches
+     jshDelayMicroseconds(50000);
++    C16_STAGE(0x21); // before touch I2C write
+     jsi2cWriteReg(TOUCH_I2C, TOUCH_ADDR, 0xFA, 0x11);
++    C16_STAGE(0x22);
+     touchMaxY = 280; // calibration: CST816S Y is 0..279 (override via setting.json "touch")
+   }
+   jshSetPinShouldStayWatched(TOUCH_PIN_IRQ,true);
+@@ -4685,6 +4701,7 @@ NO_INLINE void jswrap_banglejs_init() {
+     jswrap_banglejs_accelWr(KX126_CNTL1,KX126_CNTL1_DRDYE|KX126_CNTL1_GSEL_4G|KX126_CNTL1_TDTE|KX126_CNTL1_PC1); // CNTL1 - same as above but change from standby to operating mode
+ #endif
+ #ifdef ACCEL_DEVICE_SC7A20
++    C16_STAGE(0x23); // before SC7A20 init
+     // Jeffmer ROCK accel_step.js sequence; CTRL_REG4 uses +-4g (FS=01) so 1g ~= 8192 like Bangle.js 2
+     jswrap_banglejs_accelWr(0x20,0x47); // CTRL_REG1: 50Hz, XYZ enabled
+     jswrap_banglejs_accelWr(0x21,0x00); // CTRL_REG2: high-pass off
+@@ -4694,6 +4711,7 @@ NO_INLINE void jswrap_banglejs_init() {
+     jswrap_banglejs_accelWr(0x32,0x10); // INT1_THS
+     jswrap_banglejs_accelWr(0x33,0x01); // INT1_DURATION
+     jswrap_banglejs_accelWr(0x30,0x02); // INT1_CFG: XH
++    C16_STAGE(0x24);
+ #endif
+ #ifdef ACCEL_DEVICE_LSM6DSOTR
+     // Software Reset (Bit 0 of CTRL3_C = 1)
+@@ -4777,6 +4795,7 @@ NO_INLINE void jswrap_banglejs_init() {
+   // This gets killed when _kill / _init happens
+   //  - the bootloader probably already set this up so the
+   //    enable will do nothing - but good to try anyway
++  C16_STAGE(0x25); // before poll timer
+   jshEnableWatchDog(5); // 5 second watchdog
+   // This timer kicks the watchdog, and does some other stuff as well
+   pollInterval = DEFAULT_ACCEL_POLL_INTERVAL;
+@@ -4791,6 +4810,7 @@ NO_INLINE void jswrap_banglejs_init() {
+   #else
+   app_timer_start(m_peripheral_poll_timer_id, APP_TIMER_TICKS(pollInterval), NULL);
+   #endif
++  C16_STAGE(0x26); // poll timer running: the watchdog is kicked from here on
+ #ifdef BANGLEJS_F18
+   // Backlight PWM
+   err_code = app_timer_create(&m_backlight_on_timer_id,
+diff --git a/targets/nrf5x/jshardware.c b/targets/nrf5x/jshardware.c
+index 043ec9c7e..601d616cd 100644
+--- a/targets/nrf5x/jshardware.c
++++ b/targets/nrf5x/jshardware.c
+@@ -868,6 +868,9 @@ void jshInit() {
+    * Later jshEnableWatchDog calls (Bangle init, E.enableWatchdog) are no-ops for the period. */
+   jshEnableWatchDog(5);
+ #endif
++#ifdef C16_BOOT_TRACE
++  NRF_POWER->GPREGRET2 = 0x01; // jshInit start (see C16_STAGE in jswrap_bangle.c)
++#endif
+ 
+   // Setup system time offsets if data in lastSystemTime
+   // seems to be valid (RTC1 will be 0 at this point)
+@@ -1771,6 +1774,14 @@ void jshEnableWatchDog(JsVarFloat timeout) {
+   NRF_WDT->TASKS_START = 1;
+ }
+ 
++#ifdef C16_BOOT_TRACE
++// Record a HardFault (bit 7, keeping the last stage) and wait for the watchdog. Weak default is a bare loop.
++void HardFault_Handler(void) {
++  NRF_POWER->GPREGRET2 |= 0x80;
++  while (1);
++}
++#endif
++
+ void jshKickWatchDog() {
+ #ifdef ESPR_DISABLE_KICKWATCHDOG_PIN // if this pin is asserted, don't kick the watchdog
+   if (jshPinGetValue(ESPR_DISABLE_KICKWATCHDOG_PIN)) return;

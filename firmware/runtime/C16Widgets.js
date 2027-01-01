@@ -1,0 +1,18 @@
+/* Standard Bangle.js widgets, copied verbatim from BangleApps (MIT, (c) 2019 Gordon Williams, Pur3 Ltd; see
+ * docs/PROVENANCE.md). Installed into an empty Storage so clock faces get the usual battery/Bluetooth/lock icons,
+ * as on a freshly set-up Bangle.js 2 (Storage wipe 2026-11-15 left the widget bar empty). */
+var W={
+ widbat:{src:"WIDGETS[\"bat\"]={area:\"tr\",width:40,draw() {\n  var x = this.x, y = this.y;\n  g.reset(\"widget\").setColor(g.theme.fg).fillRect(x,y+2,x+35,y+21).clearRect(x+2,y+4,x+33,y+19).fillRect(x+36,y+10,x+39,y+14);\n  var battery = E.getBattery();\n  if(battery < 20) g.setBgColor(\"#f00\"); \n  else if (battery < 40) g.setBgColor(g.theme.dark ? \"#ff0\" : \"#f80\");\n  else g.setBgColor(\"#0f0\");\n  g.clearRect(x+4,y+6,x+4+battery*27/100,y+17);\n  if (Bangle.isCharging())\n    g.reset(\"widget\").drawImage(atob(\"FAqBAAHAAA8AAPwAB/D4f8P+Hw/gAD8AAPAAA4A=\"),x+8,y+7);\n}, remove() {\n  Bangle.removeListener('charging', WIDGETS[\"bat\"].onCharging);\n  clearInterval(WIDGETS[\"bat\"].interval);\n  delete WIDGETS[\"bat\"];\n}, onCharging(charging) {\n  WIDGETS[\"bat\"].draw();\n  g.flip();\n}, interval : setInterval(()=>WIDGETS[\"bat\"].draw(), 60000)};\nBangle.on('charging', WIDGETS[\"bat\"].onCharging);",info:{"id": "widbat", "name": "Battery Level Widget", "type": "widget", "version": "0.13", "files": "widbat.info,widbat.wid.js"}},
+ widbt:{src:"WIDGETS[\"bluetooth\"]={area:\"tr\",width:15,draw() {\n  g.reset(\"widget\");\n  if (NRF.getSecurityStatus().connected) {\n    if (g.getBgColor() === 31) { // If background color is blue use cyan instead\n      g.setColor(\"#0ff\");\n    } else {\n      g.setColor((g.getBPP()>8) ? \"#07f\" : (g.theme.dark ? \"#0ff\" : \"#00f\"));\n    }\n  } else {\n    g.setColor(g.theme.dark ? \"#666\" : \"#999\");\n  }\n  g.drawImage(atob(\"CxQBBgDgFgJgR4jZMawfAcA4D4NYybEYIwTAsBwDAA==\"),2+this.x,2+this.y);\n},changed() {\n  WIDGETS[\"bluetooth\"].draw();\n},remove() {\n    NRF.removeListener('connect', WIDGETS[\"bluetooth\"].changed);\n    NRF.removeListener('disconnect', WIDGETS[\"bluetooth\"].changed);\n    delete WIDGETS[\"bluetooth\"];\n}};\nNRF.on('connect',WIDGETS[\"bluetooth\"].changed);\nNRF.on('disconnect',WIDGETS[\"bluetooth\"].changed);\n",info:{"id": "widbt", "name": "Bluetooth Widget", "type": "widget", "version": "0.10", "files": "widbt.info,widbt.wid.js"}},
+ widlock:{src:"\nWIDGETS[\"lock\"]={area:\"tl\",sortorder:10,width:Bangle.isLocked()?16:1,draw(w) {\n  if (Bangle.isLocked())\n    g.reset(\"widget\").drawImage(atob(\"DhABH+D/wwMMDDAwwMf/v//4f+H/h/8//P/z///f/g==\"), w.x+1, w.y+4);\n}, changed() {\n  WIDGETS[\"lock\"].width = Bangle.isLocked()?16:1;\n  Bangle.drawWidgets();\n}, remove() {\n  Bangle.removeListener('lock', WIDGETS[\"lock\"].changed);\n  delete WIDGETS[\"lock\"];\n}};\nBangle.on(\"lock\", WIDGETS[\"lock\"].changed);",info:{"id": "widlock", "name": "Lock Widget", "type": "widget", "version": "0.09", "files": "widlock.info,widlock.wid.js"}},
+};
+/** Install the standard widgets if Storage holds none. Returns the number installed. */
+/* Each standard widget is installed once (marker c16wid.json), whatever else is there: "only into an empty Storage"
+ * skipped them all when the Messages widget came first (hardware 2026-11-15). Removing one later is respected. */
+exports.install=function(force){
+  var S=require("Storage"),done=S.readJSON("c16wid.json",1)||[],n=0;
+  for(var id in W){if((!force&&done.indexOf(id)>=0)||S.read(id+".info")!==undefined){if(done.indexOf(id)<0)done.push(id);continue;}
+    S.write(id+".wid.js",W[id].src);S.writeJSON(id+".info",W[id].info);done.push(id);n++;}
+  if(n||!S.read("c16wid.json"))S.writeJSON("c16wid.json",done); // no flash write on every load
+  return n;
+};

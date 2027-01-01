@@ -1,0 +1,21 @@
+C16-Patch: host-0001-health-div-zero
+Purpose: Avoid integer division by zero in getHealthStatus() before any movement sample (x86 traps with SIGFPE; Cortex-M returns 0 unless DIV_0_TRP). Host engine only.
+Upstream-Files: libs/banglejs/jswrap_bangle.c
+Upstream-Revision: 2f0bc6bc293dede9458ef9d2b23ce76807f6bc94
+Depends: none
+Hardware: none (host build)
+Verify: BangleApps activityreminder boots on the host engine without SIGFPE
+
+diff --git a/libs/banglejs/jswrap_bangle.c b/libs/banglejs/jswrap_bangle.c
+index 3ffab0f7c..14f55cec9 100644
+--- a/libs/banglejs/jswrap_bangle.c
++++ b/libs/banglejs/jswrap_bangle.c
+@@ -3829,7 +3829,7 @@ static JsVar *_jswrap_banglejs_getHealthStatusObject(HealthState *health) {
+   JsVar *o = jsvNewObject();
+   if (o) {
+     //jsvObjectSetIntChild(o,"index", health->index); // DEBUG only
+-    jsvObjectSetIntChild(o,"movement", health->movement / health->movementSamples);
++    jsvObjectSetIntChild(o,"movement", health->movementSamples ? health->movement / health->movementSamples : 0);
+     jsvObjectSetIntChild(o,"steps", health->stepCount);
+ #ifdef HEARTRATE
+     jsvObjectSetFloatChild(o,"bpm", health->bpm10 / 10.0);

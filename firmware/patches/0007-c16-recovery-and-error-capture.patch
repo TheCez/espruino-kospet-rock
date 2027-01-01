@@ -1,0 +1,122 @@
+C16-Patch: 0007-c16-recovery-and-error-capture
+Purpose: (1) Bangle.js 2 style long press: BTN1 alone held 5 s stops watchdog kicks -> reset ~5 s later (BTN1+BTN2 still stops them at once); release right after the reset for DfuTarg. (2) The fatal BLE/SDK error handler's 10 s terminal delay (USE_TERMINAL) outlasted the 5 s watchdog: the watch reset every 5 s while BLE was disconnected with no readable cause. On C16 it shows the message ~4 s while feeding the watchdog, stores {code,line,file} in .noinit RAM and resets. (3) Bangle.c16LastError(clear) returns that record after the reset. The nRF52840 NOINIT region grows from 16 to 32 bytes for it.
+Upstream-Files: targetlibs/nrf5x_15/nrf5x_linkers/linker_nrf52840_ble_espruino.ld targets/nrf5x/jshardware.c targets/nrf5x/bluetooth.c libs/banglejs/jswrap_bangle.c libs/banglejs/jswrap_bangle.h
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0003-c16-early-watchdog, 0005-c16-hardware-lessons (context)
+Hardware: nRF52840 WDT, BTN1 D26, .noinit RAM
+Verify: hold BTN1 ~10 s -> reset; after an NRF ERROR reset, Bangle.c16LastError() returns the code/line/file
+
+diff --git a/libs/banglejs/jswrap_bangle.c b/libs/banglejs/jswrap_bangle.c
+index ac7a52cad..bdf4567f9 100644
+--- a/libs/banglejs/jswrap_bangle.c
++++ b/libs/banglejs/jswrap_bangle.c
+@@ -5635,6 +5635,29 @@ JsVar *jswrap_banglejs_touchRd(JsVarInt reg, JsVarInt cnt) {
+ #endif
+ }
+ 
++/*JSON{
++    "type" : "staticmethod",
++    "class" : "Bangle",
++    "name" : "c16LastError",
++    "generate" : "jswrap_banglejs_c16LastError",
++    "params" : [ ["clear","bool","Forget the stored error afterwards"] ],
++    "return" : ["JsVar","`{code,line,file}` of the last fatal BLE/SDK error before a reset, or `undefined`"],
++    "#if" : "defined(BANGLEJS) && defined(C16_OPEN)"
++}
++C16 (Kospet Rock): the error that made the firmware reset (kept in no-init RAM across the reset).
++*/
++JsVar *jswrap_banglejs_c16LastError(bool clear) {
++  extern volatile uint32_t c16LastErr[4];
++  if (c16LastErr[0] != 0xC16E7700) return 0;
++  JsVar *o = jsvNewObject();
++  if (!o) return 0;
++  jsvObjectSetChildAndUnLock(o, "code", jsvNewFromInteger((JsVarInt)c16LastErr[1]));
++  jsvObjectSetChildAndUnLock(o, "line", jsvNewFromInteger((JsVarInt)c16LastErr[2]));
++  uint32_t f = c16LastErr[3];
++  if (f >= 0x26000 && f < 0xF8000) jsvObjectSetChildAndUnLock(o, "file", jsvNewFromString((const char *)f)); // flash string
++  if (clear) c16LastErr[0] = 0;
++  return o;
++}
+ /*JSON{
+     "type" : "staticmethod",
+     "class" : "Bangle",
+diff --git a/libs/banglejs/jswrap_bangle.h b/libs/banglejs/jswrap_bangle.h
+index eabcf61bf..1bbd7c00b 100644
+--- a/libs/banglejs/jswrap_bangle.h
++++ b/libs/banglejs/jswrap_bangle.h
+@@ -108,6 +108,7 @@ void jswrap_banglejs_touchWr(JsVarInt reg, JsVarInt data);
+ JsVar *jswrap_banglejs_touchRd(JsVarInt reg, JsVarInt cnt);
+ void jswrap_banglejs_accelWr(JsVarInt reg, JsVarInt data);
+ JsVar *jswrap_banglejs_accelRd(JsVarInt reg, JsVarInt cnt);
++JsVar *jswrap_banglejs_c16LastError(bool clear); // C16
+ JsVar *jswrap_banglejs_c16i2cRd(JsVarInt addr, JsVarInt reg, JsVarInt cnt); // C16
+ void jswrap_banglejs_c16i2cWr(JsVarInt addr, JsVarInt reg, JsVarInt data); // C16
+ void jswrap_banglejs_barometerWr(JsVarInt reg, JsVarInt data);
+diff --git a/targetlibs/nrf5x_15/nrf5x_linkers/linker_nrf52840_ble_espruino.ld b/targetlibs/nrf5x_15/nrf5x_linkers/linker_nrf52840_ble_espruino.ld
+index dd567649e..6b3d2b5fd 100644
+--- a/targetlibs/nrf5x_15/nrf5x_linkers/linker_nrf52840_ble_espruino.ld
++++ b/targetlibs/nrf5x_15/nrf5x_linkers/linker_nrf52840_ble_espruino.ld
+@@ -5,7 +5,7 @@ GROUP(-lgcc -lc -lnosys)
+ 
+ MEM_SRAM_SIZE = DEFINED( LD_SRAM_SIZE ) ? LD_SRAM_SIZE : 0x40000 ;
+ MEM_SRAM_SD_OFFSET = DEFINED( LD_APP_RAM_BASE ) ? LD_APP_RAM_BASE :0x57b8; /* FIXME - can do way less */ /* memory allocated for SoftDevice */
+-MEM_NOINIT_SIZE = 16;
++MEM_NOINIT_SIZE = 32; /* C16 patch 0007: +16 bytes for c16LastErr (fatal BLE error record kept across resets) */
+ 
+ MEMORY
+ {
+diff --git a/targets/nrf5x/bluetooth.c b/targets/nrf5x/bluetooth.c
+index 34dc7c63c..6d425c947 100644
+--- a/targets/nrf5x/bluetooth.c
++++ b/targets/nrf5x/bluetooth.c
+@@ -769,7 +769,15 @@ void ble_app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t
+ 
+   /* don't flush - just delay. If this happened in an IRQ, waiting to flush
+    * will result in the device locking up. */
+-#ifdef USE_TERMINAL
++#ifdef C16_OPEN
++  { // C16: the 10 s terminal delay outlasted the 5 s watchdog, so the watch reset every 5 s with no readable cause
++    // (only while BLE was disconnected, hardware 2026-11-15). Keep the message up ~4 s while feeding the watchdog,
++    // remember the error across the reset (Bangle.c16LastError), then reset cleanly.
++    extern volatile uint32_t c16LastErr[4];
++    c16LastErr[0] = 0xC16E7700; c16LastErr[1] = error_code; c16LastErr[2] = line_num; c16LastErr[3] = (uint32_t)p_file_name;
++    for (int i=0;i<40;i++) { nrf_delay_ms(100); jshKickWatchDog(); }
++  }
++#elif defined(USE_TERMINAL)
+   nrf_delay_ms(10000);
+ #else
+   nrf_delay_ms(1000);
+diff --git a/targets/nrf5x/jshardware.c b/targets/nrf5x/jshardware.c
+index e556d01b2..f232cd5d0 100644
+--- a/targets/nrf5x/jshardware.c
++++ b/targets/nrf5x/jshardware.c
+@@ -118,6 +118,10 @@ reset when nRF52 reboots. */
+ volatile JsSysTime baseSystemTime __attribute__((section(".noinit"))) __attribute__((aligned(4)));
+ volatile uint32_t lastSystemTime __attribute__((section(".noinit"))) __attribute__((aligned(4)));
+ volatile uint32_t lastSystemTimeInv __attribute__((section(".noinit"))) __attribute__((aligned(4)));
++#ifdef C16_OPEN
++/// C16: last fatal BLE/SDK error {magic 0xC16E7700, code, line, file pointer}, kept across the reset (Bangle.c16LastError)
++volatile uint32_t c16LastErr[4] __attribute__((section(".noinit"))) __attribute__((aligned(4)));
++#endif
+ 
+ /// The last RTC time a system time 'tick' happened at
+ JsSysTime lastSysTickTime;
+@@ -1790,6 +1794,18 @@ void jshKickWatchDog() {
+   // C16 recovery combo for every kick path (idle auto-kick, E.kickWatchdog, flash loops, Bangle poll):
+   // holding BTN1+BTN2 stops kicks -> reset within 5s -> bootloader sees BTN1 -> release for DfuTarg.
+   if (jshPinGetValue(BTN1_PININDEX) && jshPinGetValue(BTN2_PININDEX)) return;
++#ifdef C16_OPEN
++  // Bangle.js 2 style long press: BTN1 alone held for 5 s stops kicks -> watchdog reset ~5 s later (~10 s total).
++  // Release right after the reset for DfuTarg (bootloader), keep holding to boot normally.
++  {
++    static JsSysTime btn1Since = 0;
++    if (jshPinGetValue(BTN1_PININDEX)) {
++      JsSysTime now = jshGetSystemTime();
++      if (!btn1Since) btn1Since = now;
++      else if (now - btn1Since > jshGetTimeFromMilliseconds(5000)) return;
++    } else btn1Since = 0;
++  }
++#endif
+ #endif
+   NRF_WDT->RR[0] = 0x6E524635;
+ }

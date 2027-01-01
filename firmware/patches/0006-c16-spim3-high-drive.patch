@@ -1,0 +1,33 @@
+C16-Patch: 0006-c16-spim3-high-drive
+Purpose: With ESPR_USE_SPI3 at 16/32 MHz, set the SPI SCK/MOSI pins to high drive (H0H1) after nrf_drv_spi_init, as Nordic recommends above 8 MHz. On the Kospet Rock the ST7789 stayed blank at 32 MHz with standard drive (release 2; C16 Safe SPIM3 test 2026-11-15) and worked after H0H1 was set on P1.12/P1.13 from the console: 69 ms per full 240x280 frame vs ~134 ms on SPIM0 at 8 MHz.
+Upstream-Files: targets/nrf5x/jshardware.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0003-c16-early-watchdog, 0004-c16-boot-trace (context only)
+Hardware: nRF52840 SPIM3, GPIO PIN_CNF DRIVE
+Verify: C16 Safe with ESPR_USE_SPI3 shows its status screen at boot; bench() < 80 ms/frame with a clean pattern
+
+diff --git a/targets/nrf5x/jshardware.c b/targets/nrf5x/jshardware.c
+index 601d616cd..e556d01b2 100644
+--- a/targets/nrf5x/jshardware.c
++++ b/targets/nrf5x/jshardware.c
+@@ -2104,6 +2104,20 @@ void jshSPISetup(IOEventFlags device, JshSPIInfo *inf) {
+ #endif
+   if (err_code != NRF_SUCCESS)
+     jsExceptionHere(JSET_INTERNALERROR, "SPI Initialisation Error %d", err_code);
++#ifdef ESPR_USE_SPI3
++  // 16/32 MHz on SPIM3: switch SCK/MOSI to high drive (Nordic recommendation for >8 MHz). With the driver's
++  // standard drive a Kospet Rock ST7789 never initialised at 32 MHz (backlight on, blank panel - release 2 and
++  // C16 Safe 2026-11-15); after H0H1 on P1.12/P1.13 it worked at 32 MHz (69 ms/frame vs ~134 ms at 8 MHz).
++  if (freq == SPIM_FREQUENCY_FREQUENCY_M32 || freq == SPIM_FREQUENCY_FREQUENCY_M16) {
++    uint32_t hp[2] = { spi_config.sck_pin, spi_config.mosi_pin };
++    for (int i=0;i<2;i++) {
++      uint32_t pin = hp[i];
++      if (pin == NRF_DRV_SPI_PIN_NOT_USED) continue;
++      NRF_GPIO_Type *reg = nrf_gpio_pin_port_decode(&pin);
++      reg->PIN_CNF[pin] = (reg->PIN_CNF[pin] & ~GPIO_PIN_CNF_DRIVE_Msk) | (GPIO_PIN_CNF_DRIVE_H0H1 << GPIO_PIN_CNF_DRIVE_Pos);
++    }
++  }
++#endif
+ 
+   // nrf_drv_spi_init will set pins, but this ensures we know so can reset state later
+   if (jshIsPinValid(inf->pinSCK)) {

@@ -1,0 +1,74 @@
+C16-Patch: 0011-c16-bangle2-apis
+Purpose: Bangle.js 2 software APIs that upstream registers only for BANGLEJS2/BANGLEJS_Q3, although their code is hardware-independent (Bangle.js 2 parity pass, 2026-11-15): the Unistroke class (Unistroke.new/recognise; with ESPR_BANGLE_UNISTROKE the native touch-stroke capture and the 'stroke' event / Bangle.strokes work), Graphics.filter (convolution filter), and Bangle.touchRd/touchWr (CST816S register access, which goes through the shared-bus lock of patch 0009). Only the JSON "#if" registrations change.
+Upstream-Files: libs/misc/jswrap_unistroke.c libs/graphics/jswrap_graphics.c libs/banglejs/jswrap_bangle.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0009-c16-shared-i2c-bus (touchRd/touchWr bus lock)
+Hardware: CST816S (touchRd/touchWr); none otherwise
+Verify: build gate; on hardware typeof Unistroke=="function", typeof g.filter=="function", Bangle.touchRd(0xa7)==0xb4
+
+diff --git a/libs/banglejs/jswrap_bangle.c b/libs/banglejs/jswrap_bangle.c
+index fe25a2b58..9b8ff8eff 100644
+--- a/libs/banglejs/jswrap_bangle.c
++++ b/libs/banglejs/jswrap_bangle.c
+@@ -5648,7 +5648,7 @@ JsVar *_jswrap_banglejs_i2cRd(JshI2CInfo *i2c, int i2cAddr, JsVarInt reg, JsVarI
+       ["reg","int",""],
+       ["data","int",""]
+     ],
+-    "#if" : "defined(BANGLEJS_Q3) || defined(BANGLEJS3)"
++    "#if" : "defined(BANGLEJS_Q3) || defined(BANGLEJS3) || defined(C16_OPEN)"
+ }
+ Writes a register on the touch controller
+ */
+@@ -5668,7 +5668,7 @@ void jswrap_banglejs_touchWr(JsVarInt reg, JsVarInt data) {
+       ["cnt","int","If specified, returns an array of the given length (max 128). If not (or 0) it returns a number"]
+     ],
+     "return" : ["JsVar",""],
+-    "#if" : "defined(BANGLEJS_Q3) || defined(BANGLEJS3)",
++    "#if" : "defined(BANGLEJS_Q3) || defined(BANGLEJS3) || defined(C16_OPEN)",
+     "typescript" : [
+       "touchRd(reg: number, cnt?: 0): number;",
+       "touchRd(reg: number, cnt: number): number[];"
+diff --git a/libs/graphics/jswrap_graphics.c b/libs/graphics/jswrap_graphics.c
+index 60efdda23..b98da9dcf 100644
+--- a/libs/graphics/jswrap_graphics.c
++++ b/libs/graphics/jswrap_graphics.c
+@@ -5513,7 +5513,7 @@ JsVar *jswrap_graphics_setTheme(JsVar *parent, JsVar *theme) {
+   "type" : "method",
+   "class" : "Graphics",
+   "name" : "filter",
+-  "#if" : "defined(BANGLEJS2) || defined(BANGLEJS3) || defined(LINUX)",
++  "#if" : "defined(BANGLEJS2) || defined(BANGLEJS3) || defined(LINUX) || defined(C16_OPEN)",
+   "generate" : "jswrap_graphics_filter",
+   "params" : [
+     ["filter","JsVar","An array of filter params between -128 and 127 (2D arrays should be unwrapped)"],
+diff --git a/libs/misc/jswrap_unistroke.c b/libs/misc/jswrap_unistroke.c
+index d945447cc..e18a64740 100644
+--- a/libs/misc/jswrap_unistroke.c
++++ b/libs/misc/jswrap_unistroke.c
+@@ -17,7 +17,7 @@
+ /*JSON{
+     "type" : "class",
+     "class" : "Unistroke",
+-    "#if" : "defined(BANGLEJS2) || defined(BANGLEJS3)"
++    "#if" : "defined(BANGLEJS2) || defined(BANGLEJS3) || defined(C16_OPEN)"
+ }
+ This class provides functionality to recognise gestures drawn on a touchscreen.
+ It is only built into Bangle.js 2.
+@@ -40,7 +40,7 @@ print(r); // stroke1/stroke2/stroke3
+     "type" : "staticmethod",
+     "class" : "Unistroke",
+     "name" : "new",
+-    "#if" : "defined(BANGLEJS2) || defined(BANGLEJS3)",
++    "#if" : "defined(BANGLEJS2) || defined(BANGLEJS3) || defined(C16_OPEN)",
+     "generate" : "jswrap_unistroke_new",
+     "params" : [
+       ["xy","JsVar","An array of interleaved XY coordinates"]
+@@ -57,7 +57,7 @@ JsVar *jswrap_unistroke_new(JsVar *xy) {
+     "type" : "staticmethod",
+     "class" : "Unistroke",
+     "name" : "recognise",
+-    "#if" : "defined(BANGLEJS2) || defined(BANGLEJS3)",
++    "#if" : "defined(BANGLEJS2) || defined(BANGLEJS3) || defined(C16_OPEN)",
+     "generate" : "jswrap_unistroke_recognise",
+     "params" : [
+       ["strokes","JsVar","An object of named strokes : `{arrow:..., circle:...}`"],

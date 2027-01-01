@@ -1,0 +1,68 @@
+C16-Patch: 0010-c16-health-bpm
+Purpose: Heart rate in the native health tracking on the Kospet Rock. The HRS3603 is driven from JS (C16HRM.js), so the native health record never got a bpm, and getHealthStatus()/the 10-minute 'health' event reported it only #ifdef HEARTRATE. The Health app (24/7 HRM, history) and clock faces therefore had no heart rate. Bangle.c16healthBpm(bpm, confidence) accumulates an estimate exactly like the native HRM handler (best-confidence bpm per period and per day, min/max above 90%), and the bpm fields are reported on C16 too.
+Upstream-Files: libs/banglejs/jswrap_bangle.c libs/banglejs/jswrap_bangle.h
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0009-c16-shared-i2c-bus (context)
+Hardware: none (health bookkeeping)
+Verify: build gate; with the heart rate on, Bangle.getHealthStatus().bpm and the 'health' event carry the bpm
+
+diff --git a/libs/banglejs/jswrap_bangle.c b/libs/banglejs/jswrap_bangle.c
+index 4b016aa87..fe25a2b58 100644
+--- a/libs/banglejs/jswrap_bangle.c
++++ b/libs/banglejs/jswrap_bangle.c
+@@ -4239,7 +4239,7 @@ static JsVar *_jswrap_banglejs_getHealthStatusObject(HealthState *health) {
+     //jsvObjectSetIntChild(o,"index", health->index); // DEBUG only
+     jsvObjectSetIntChild(o,"movement", health->movement / health->movementSamples);
+     jsvObjectSetIntChild(o,"steps", health->stepCount);
+-#ifdef HEARTRATE
++#if defined(HEARTRATE) || defined(C16_OPEN) // C16: bpm fed from the JS HRS3603 driver (Bangle.c16healthBpm)
+     jsvObjectSetFloatChild(o,"bpm", health->bpm10 / 10.0);
+     jsvObjectSetIntChild(o,"bpmConfidence", health->bpmConfidence);
+     jsvObjectSetFloatChild(o,"bpmMin", health->bpm10min / 10.0);
+@@ -5781,6 +5781,34 @@ void jswrap_banglejs_c16i2cWr(JsVarInt addr, JsVarInt reg, JsVarInt data) {
+   _jswrap_banglejs_i2cWr(ACCEL_I2C, (int)addr, reg, data);
+ #endif
+ }
++/*JSON{
++    "type" : "staticmethod",
++    "class" : "Bangle",
++    "name" : "c16healthBpm",
++    "generate" : "jswrap_banglejs_c16healthBpm",
++    "params" : [
++      ["bpm","float","Heart rate estimate"],
++      ["confidence","int","Confidence 0-100"]
++    ],
++    "#if" : "defined(BANGLEJS) && defined(C16_OPEN)"
++}
++C16 (Kospet Rock): add a heart-rate estimate from the JS HRS3603 driver to the health tracking, as the native HRM
++handler does on Bangle.js 2 (best-confidence bpm per 10-minute period and per day, min/max above 90%), so the
++'health' event and `Bangle.getHealthStatus()` carry bpm for the Health app and clock faces.
++*/
++void jswrap_banglejs_c16healthBpm(JsVarFloat bpm, JsVarInt confidence) {
++  if (!(bpm > 0) || bpm > 250) return;
++  uint16_t b10 = (uint16_t)(bpm*10);
++  uint8_t c = (uint8_t)(confidence<0 ? 0 : confidence>100 ? 100 : confidence);
++  if (c >= healthCurrent.bpmConfidence) { healthCurrent.bpmConfidence = c; healthCurrent.bpm10 = b10; }
++  if (c >= healthDaily.bpmConfidence) { healthDaily.bpmConfidence = c; healthDaily.bpm10 = b10; }
++  if (c >= 90) {
++    if (b10 < healthCurrent.bpm10min) healthCurrent.bpm10min = b10;
++    if (b10 < healthDaily.bpm10min) healthDaily.bpm10min = b10;
++    if (b10 > healthCurrent.bpm10max) healthCurrent.bpm10max = b10;
++    if (b10 > healthDaily.bpm10max) healthDaily.bpm10max = b10;
++  }
++}
+ /*JSON{
+     "type" : "staticmethod",
+     "class" : "Bangle",
+diff --git a/libs/banglejs/jswrap_bangle.h b/libs/banglejs/jswrap_bangle.h
+index 1bbd7c00b..d0cb2ad8d 100644
+--- a/libs/banglejs/jswrap_bangle.h
++++ b/libs/banglejs/jswrap_bangle.h
+@@ -111,6 +111,7 @@ JsVar *jswrap_banglejs_accelRd(JsVarInt reg, JsVarInt cnt);
+ JsVar *jswrap_banglejs_c16LastError(bool clear); // C16
+ JsVar *jswrap_banglejs_c16i2cRd(JsVarInt addr, JsVarInt reg, JsVarInt cnt); // C16
+ void jswrap_banglejs_c16i2cWr(JsVarInt addr, JsVarInt reg, JsVarInt data); // C16
++void jswrap_banglejs_c16healthBpm(JsVarFloat bpm, JsVarInt confidence); // C16
+ void jswrap_banglejs_barometerWr(JsVarInt reg, JsVarInt data);
+ JsVar *jswrap_banglejs_barometerRd(JsVarInt reg, JsVarInt cnt);
+ void jswrap_banglejs_compassWr(JsVarInt reg, JsVarInt data);

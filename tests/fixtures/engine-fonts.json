@@ -1,0 +1,288 @@
+{
+ "14": {
+  "w": 31,
+  "h": 14,
+  "ml": {
+   "width": 16,
+   "height": 28,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 325648291,
+   "a1": 3642189590,
+   "a2": 4082801582,
+   "a3": 3293101035,
+   "a4": 1927997108,
+   "a5": 3861314836,
+   "clip": 2737836117,
+   "solid": 496824224,
+   "transparent": 3544088338
+  }
+ },
+ "17": {
+  "w": 38,
+  "h": 17,
+  "ml": {
+   "width": 18,
+   "height": 34,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 111638224,
+   "a1": 2493685591,
+   "a2": 4024681484,
+   "a3": 1168039713,
+   "a4": 4138459806,
+   "a5": 3897415507,
+   "clip": 828144582,
+   "solid": 1932760896,
+   "transparent": 2328279938
+  }
+ },
+ "22": {
+  "w": 44,
+  "h": 22,
+  "ml": {
+   "width": 22,
+   "height": 44,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 3714738954,
+   "a1": 1018562310,
+   "a2": 3819757663,
+   "a3": 3941925414,
+   "a4": 1098459658,
+   "a5": 2895777892,
+   "clip": 1772392122,
+   "solid": 2326358333,
+   "transparent": 3794385377
+  }
+ },
+ "28": {
+  "w": 54,
+  "h": 28,
+  "ml": {
+   "width": 28,
+   "height": 56,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 2559998063,
+   "a1": 191151914,
+   "a2": 1966058116,
+   "a3": 2608813482,
+   "a4": 4109304530,
+   "a5": 1638362299,
+   "clip": 471858828,
+   "solid": 1695570381,
+   "transparent": 2051805545
+  }
+ },
+ "4x6": {
+  "w": 20,
+  "h": 6,
+  "ml": {
+   "width": 8,
+   "height": 12,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 1246270766,
+   "a1": 1341289758,
+   "a2": 508413018,
+   "a3": 809873654,
+   "a4": 2224543936,
+   "a5": 1030689015,
+   "clip": 2005437233,
+   "solid": 3768671043,
+   "transparent": 2740341145
+  }
+ },
+ "6x8": {
+  "w": 30,
+  "h": 8,
+  "ml": {
+   "width": 12,
+   "height": 16,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 96328912,
+   "a1": 456188654,
+   "a2": 2007067638,
+   "a3": 302591934,
+   "a4": 921205658,
+   "a5": 207789776,
+   "clip": 2125595297,
+   "solid": 896935243,
+   "transparent": 35214252
+  }
+ },
+ "6x8:2": {
+  "w": 60,
+  "h": 16,
+  "ml": {
+   "width": 24,
+   "height": 32,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 3834447350,
+   "a1": 1413279285,
+   "a2": 4142639087,
+   "a3": 3693590102,
+   "a4": 561613745,
+   "a5": 76963572,
+   "clip": 464762119,
+   "solid": 624692497,
+   "transparent": 443969499
+  }
+ },
+ "6x8:1x2": {
+  "w": 30,
+  "h": 16,
+  "ml": {
+   "width": 12,
+   "height": 32,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 3742083378,
+   "a1": 1132291638,
+   "a2": 766189162,
+   "a3": 3146334093,
+   "a4": 1506223386,
+   "a5": 1141155684,
+   "clip": 884156291,
+   "solid": 565923671,
+   "transparent": 481463486
+  }
+ },
+ "6x15": {
+  "w": 26,
+  "h": 15,
+  "ml": {
+   "width": 12,
+   "height": 30,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 2562488677,
+   "a1": 44281337,
+   "a2": 587509139,
+   "a3": 2317600435,
+   "a4": 639522318,
+   "a5": 3534784593,
+   "clip": 3248053261,
+   "solid": 1227396056,
+   "transparent": 2916105558
+  }
+ },
+ "12x20": {
+  "w": 45,
+  "h": 20,
+  "ml": {
+   "width": 22,
+   "height": 40,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 3991340278,
+   "a1": 3244251155,
+   "a2": 3862731069,
+   "a3": 4186778380,
+   "a4": 477042051,
+   "a5": 852888155,
+   "clip": 1794384931,
+   "solid": 1857793216,
+   "transparent": 2575998402
+  }
+ },
+ "Vector:12": {
+  "w": 33,
+  "h": 12,
+  "ml": {
+   "width": 16,
+   "height": 24,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 1964273075,
+   "a1": 1530081711,
+   "a2": 829145578,
+   "a3": 2361816462,
+   "a4": 1685923858,
+   "a5": 30875132,
+   "clip": 2486371331,
+   "solid": 1137790761,
+   "transparent": 1340968191
+  }
+ },
+ "Vector:20": {
+  "w": 54,
+  "h": 20,
+  "ml": {
+   "width": 28,
+   "height": 40,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 984425437,
+   "a1": 114500159,
+   "a2": 3875658827,
+   "a3": 3683773453,
+   "a4": 1848270765,
+   "a5": 2176001809,
+   "clip": 20244239,
+   "solid": 203813340,
+   "transparent": 3395022416
+  }
+ },
+ "Vector:40": {
+  "w": 109,
+  "h": 40,
+  "ml": {
+   "width": 54,
+   "height": 80,
+   "unrenderableChars": false,
+   "imageCount": 0,
+   "maxImageHeight": 0
+  },
+  "crc": {
+   "a0": 3031247778,
+   "a1": 3496622655,
+   "a2": 1667611924,
+   "a3": 1789594473,
+   "a4": 2798948819,
+   "a5": 3926793181,
+   "clip": 2237243444,
+   "solid": 272987105,
+   "transparent": 900968019
+  }
+ }
+}

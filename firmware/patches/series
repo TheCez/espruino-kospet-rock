@@ -1,0 +1,16 @@
+# Applied in order. Each patch header documents purpose/deps/revision.
+0001-c16-st7789-lcd.patch
+0002-c16-bangle-device-config.patch
+0003-c16-early-watchdog.patch
+0004-c16-boot-trace.patch
+0005-c16-hardware-lessons.patch
+0006-c16-spim3-high-drive.patch
+0007-c16-recovery-and-error-capture.patch
+0009-c16-shared-i2c-bus.patch
+0010-c16-health-bpm.patch
+0011-c16-bangle2-apis.patch
+0012-c16-touch-release.patch
+0013-c16-hrs3603-hooks.patch
+0014-c16-idle-ble-interval.patch
+0015-c16-spim3-idle-off.patch
+0016-c16-reserve-flash-after-storage.patch

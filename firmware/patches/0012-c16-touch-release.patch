@@ -1,0 +1,27 @@
+C16-Patch: 0012-c16-touch-release
+Purpose: Taps no longer fire at the end of quick drags. With TOUCH_SOFTWARE_GESTURES, upstream sums finger movement only between pressed reports and decides tap/swipe at release. The Rock's CST816S often sends just press and release for a quick drag, so the movement summed to ~0 and the release fired a tap (hardware 2026-11-15: "registers a click when I am dragging"). The release report's position (it carries the last coordinates; (0,0) means none) now counts towards the drag before the tap/swipe decision.
+Upstream-Files: libs/banglejs/jswrap_bangle.c
+Upstream-Revision: 1bc4ba13848e45c010261e36b713dac5d20d0b9c
+Depends: 0005-c16-hardware-lessons (TOUCH_SOFTWARE_GESTURES on C16)
+Hardware: CST816S touch
+Verify: build gate; on hardware quick drags in menus scroll without selecting an item, taps still select
+
+diff --git a/libs/banglejs/jswrap_bangle.c b/libs/banglejs/jswrap_bangle.c
+index 9b8ff8eff..deab25c3c 100644
+--- a/libs/banglejs/jswrap_bangle.c
++++ b/libs/banglejs/jswrap_bangle.c
+@@ -2295,6 +2295,14 @@ void touchHandlerInternal(int tx, int ty, int pts, int gesture) {
+     }
+   } else { // not pressed now
+     if (touchPts) { // if it was pressed before
++#ifdef C16_OPEN
++      /* The CST816S often reports only press and release for a quick drag. Without the release sample's movement the
++         drag summed to ~0 and fired as a tap (hardware 2026-11-15: "registers a click when I am dragging"). Its
++         release report carries the last position; (0,0) means none. Only for a real flick with no motion reports
++         (> 30 px): counting the release jitter of ordinary taps turned taps into nothing (Settings felt laggy and
++         weird, hardware 2026-11-16). */
++      if ((tx || ty) && !touchDragD && d > 30) { touchDragD += d; touchDragX += dx; touchDragY += dy; }
++#endif
+       if (touchDragY > 80 && abs(touchDragX) < 40) gesture = 1; // down
+       if (touchDragY < -80 && abs(touchDragX) < 40) gesture = 2; // up
+       if (touchDragX < -80 && abs(touchDragY) < 40) gesture = 3; // left

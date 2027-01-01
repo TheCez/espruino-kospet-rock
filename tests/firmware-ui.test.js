@@ -501,9 +501,9 @@ test("BLE Battery Service: media-control HID added so Android counts the watch a
 // The Rock Updater app types these lines into the Bluetooth console (its Watch.kt: ESPRUINO_ASK, ESPRUINO_RESTART).
 test("Rock Updater: version and battery answer, dfu() restarts into DfuTarg", async () => {
   const boot = readFileSync(new URL("../firmware/board/C16.py", import.meta.url), "utf8").match(/global\.dfu=function\(\)\{.*?\};/)[0];
-  const files = [...modules, { name: "C16Build", content: 'exports.commit="1234abcd5678";' }, { name: "t.app.js", content: "1" }];
+  const files = [...modules, { name: "C16Build", content: 'exports.build="rock9";exports.commit="1234abcd5678";' }, { name: "t.app.js", content: "1" }];
   const run = await runApp({ files, main: "t.app.js", timeoutMs: 8000, steps: [
-    { at: 400, action: "eval", code: 'JSON.stringify({v:process.version,b:require("C16Build").commit.substr(0,8),p:E.getBattery()})' },
+    { at: 400, action: "eval", code: 'JSON.stringify({v:process.version,b:(b=>b.build||b.commit.substr(0,8))(require("C16Build")),p:E.getBattery()})' },
     { at: 500, action: "eval", code: `(function(){var l=[],poke32=function(a,v){l.push(a,v);},E={reboot:function(){l.push("reboot");}},global={};${boot}global.dfu();return l;})()` },
   ] });
   assert.match(run.evals[0], /^\{"v":"2v\d+[^"]*","b":"1234abcd","p":\d+\}$/);

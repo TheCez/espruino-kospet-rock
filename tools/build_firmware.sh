@@ -65,7 +65,7 @@ main_addr=$("$toolchain/arm-none-eabi-nm" "$out/${tag}_application.elf" | awk '$
 python3 -I "$root/tools/verify_dfu.py" "$out/${tag}_dfu.zip" "$out/${tag}_application.elf" "$build_tree" | tee "$out/dfu_verify.txt"
 dirty=$(git -C "$root" status --porcelain | head -c1)
 commit=$(git -C "$root" rev-parse HEAD)${dirty:+-dirty}
-{ echo "c16_commit=$commit"; echo "upstream=$rev"; echo "toolchain=$(cat "$out/toolchain.txt")"; echo "built=$(date -u +%Y-%m-%dT%H:%MZ)";
+{ echo "c16_commit=$commit"; echo "c16_build=$(grep -o 'rock[0-9]*' "$build_tree/libs/js/c16open/C16Build.js" | head -1)"; echo "upstream=$rev"; echo "toolchain=$(cat "$out/toolchain.txt")"; echo "built=$(date -u +%Y-%m-%dT%H:%MZ)";
   tail -1 "$out/${tag}_size.txt" | awk '{print "text="$1" data="$2" bss="$3}'; cat "$out/dfu_verify.txt"; echo "map=not produced by the upstream Espruino nRF52 build";
   echo "dfu_zip_sha256=$(sha256sum "$out/${tag}_dfu.zip" | cut -d' ' -f1)"; } > "$out/RELEASE.txt"
 (cd "$out" && sha256sum ${tag}_* patches.txt dfu_verify.txt RELEASE.txt > SHA256SUMS)

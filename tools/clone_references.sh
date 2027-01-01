@@ -3,7 +3,7 @@
 # Usage: clone_references.sh [name...]
 set -euo pipefail
 refs="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/references"
-[ $# -gt 0 ] || set -- espruino bangleapps jeffmer
+[ $# -gt 0 ] || set -- espruino bangleapps jeffmer docs
 for name in "$@"; do
   IFS=$'\t' read -r _ url rev _ < <(awk -F'\t' -v n="$name" '$1==n' "$refs/REVISIONS.tsv")
   [ -n "${rev:-}" ] || { echo "no $name in REVISIONS.tsv" >&2; exit 2; }

@@ -3,7 +3,7 @@ name: Build
 on:
   push:
     branches: [main]
-    paths: [firmware/**, references/REVISIONS.tsv, tools/**, src/**, .github/workflows/build.yml]
+    paths: [firmware/**, references/REVISIONS.tsv]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -23,7 +23,7 @@ jobs:
     outputs: { version: "${{ steps.version.outputs.version }}" }
     steps:
       - uses: actions/checkout@v7
-        with: { ref: "${{ inputs.ref || github.sha }}", path: port, persist-credentials: false }
+        with: { ref: "${{ inputs.ref || github.sha }}", path: port, fetch-depth: 0, persist-credentials: false }
       - uses: actions/checkout@v7
         with: { repository: TheCez/rock-updater, path: rock-updater, persist-credentials: false, ssh-key: "${{ secrets.UPDATER_KEY }}" }
       - uses: actions/setup-node@v7

@@ -19,7 +19,7 @@ jobs:
     outputs: { moved: "${{ steps.look.outputs.moved }}", rev: "${{ steps.look.outputs.rev }}", ai: "${{ steps.git.outputs.ai }}" }
     steps:
       - uses: actions/checkout@v7
-        with: { path: port, persist-credentials: false }
+        with: { path: port, fetch-depth: 0, persist-credentials: false }
       - uses: actions/checkout@v7
         with: { repository: TheCez/rock-updater, path: rock-updater, persist-credentials: false, ssh-key: "${{ secrets.UPDATER_KEY }}" }
       - id: look
@@ -30,7 +30,12 @@ jobs:
           rev="${WANT:-$(git ls-remote https://github.com/espruino/Espruino.git refs/heads/master | cut -f1)}"
           [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit hash: $rev"; exit 1; }
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
-          [ "$rev" = "$old" ] && echo "Nothing new upstream." >> "$GITHUB_STEP_SUMMARY" || echo "moved=yes" >> "$GITHUB_OUTPUT"
+          [ "$rev" != "$old" ] || { echo "Nothing new upstream." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          git clone -q --bare --filter=blob:none https://github.com/espruino/Espruino.git /tmp/up
+          # Documents, tests, and other chips and boards: no reason for an update of the Rock
+          if git -C /tmp/up diff --quiet "$old" "$rev" -- . ':!*.md' ':!ChangeLog' ':!.github' ':!tests' ':!boards' ':!targets/esp32*' ':!targets/esp8266' ':!targets/stm32*' ':!targets/linux' ':!targets/emscripten' ':!targets/rp2040'; then
+            echo "Upstream changed nothing that the Rock uses: no update." >> "$GITHUB_STEP_SUMMARY"
+          else echo "moved=yes" >> "$GITHUB_OUTPUT"; fi
       - if: steps.look.outputs.moved
         uses: actions/setup-node@v7
         with: { node-version: 24 }

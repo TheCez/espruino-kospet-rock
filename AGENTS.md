@@ -14,6 +14,7 @@ start-up once needed a flat battery to recover.** The smallest correct change is
 | `firmware/native`, `firmware/runtime` | Our own C and JavaScript: heart rate; screen scaling, launcher, widgets |
 | `firmware/build/rebase` | Espruino with each patch as one commit (made by `tools/rebase_upstream.sh`, not in git) |
 | `docs/BOOT.md` | What has hung or blanked a real watch, and why. Read it before touching start-up code |
+| `docs/NOTES.md` | Bootloader, display, app modes, patch headers: short facts for any change |
 | `boot/guard.txt` | Rules for automatic changes |
 
 ## The way to work

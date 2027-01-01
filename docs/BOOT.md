@@ -1,8 +1,7 @@
 # Start-up: what has gone wrong on real watches
 
 The Rock has no reset button and no debug port. The bootloader at `0xF8000` starts any application at `0x26000` whose checksum is right, and never
-starts the watchdog. Each item below hung or blanked a watch once; a check or a rule now stands for it. The whole story of the first one:
-`docs/INCIDENT_2026-11-13_RELEASE1.md`.
+starts the watchdog. Each item below hung or blanked a watch once; a check or a rule now stands for it.
 
 1. **Clock.** There is no 32 kHz crystal: never `ESPR_LSE_ENABLE`. Waiting for a crystal never ends. The build refuses the flag.
 2. **Watchdog first** (patch 0003). It starts before anything that can wait, or a hang has no way out. The build looks at the finished file: the

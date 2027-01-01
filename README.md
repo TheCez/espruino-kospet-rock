@@ -12,8 +12,8 @@ Inside the firmware it is called *C16 Open*.
 ## What works
 
 Colour display, touch and swipes, both buttons, vibration, raise to wake, steps, heart rate with a history, battery, Bluetooth console and Web IDE,
-Gadgetbridge (notifications, calls, music), the Bangle.js App Loader and many of its apps, scaled to the screen; switching with PebbleOS. Which apps:
-`COMPATIBILITY.md` and `docs/COMPATIBILITY_REPORT.md`. There is no GPS, compass or barometer in this watch.
+Gadgetbridge (notifications, calls, music), the Bangle.js App Loader and many of its apps, scaled to the screen; switching with PebbleOS. `npm run compat-report`
+tries 50 of them in the simulator. There is no GPS, compass or barometer in this watch.
 
 ## What we changed in Espruino
 

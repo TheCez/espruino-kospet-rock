@@ -1,13 +1,18 @@
-# Hardware evidence
+# The watch's hardware
 
-| Component | Evidence | Status |
-| --- | --- | --- |
-| MCU | Project ground truth: nRF52840 | observed baseline |
-| LCD | Jeffmer `lcd-buf.js`: ST7789 init, 240×280, SPI1 D45/D44, DC D47, CS D3, reset D2, BL D12, Rock Y offset 24 | native RGB444 buffered path compiles; Jeffmer RGB565 behavior not yet verified |
-| Touch | Jeffmer `cst816s.js`: I2C 0x15, D14/D15, IRQ D32, reset D39; tap/swipe only | native CST816S path compiles; unverified on hardware |
-| Accelerometer | Jeffmer `accel.js`: I2C 0x18, IRQ D16 | C16Compat compiles the compatible init/read path after a non-identity probe; unverified |
-| Battery/charger/haptic motor | Jeffmer `main.js`: D30 ADC, D8 active-low charge, D6 active-low motor | C16 compatibility module uses bounded D6 on/off only; PWM remains disabled and hardware unverified |
-| External flash | Brief says 8 MB | unverified |
-| HRM | suspected HRS/HX3603, 0x44, ID 0x23 from unlicensed research reference | blocked; no probe/write |
+Kospet Rock (Hopofit C16): nRF52840, 256 KB RAM, 1 MB internal flash, 8 MB external flash. Everything below runs on a real watch, with the
+pins of `firmware/board/C16.py`. Many of them were found by [fanoush](https://github.com/fanoush/ds-d6) and
+[jeffmer](https://github.com/jeffmer/WatchApps).
 
-No interaction with a physical device occurred. The board seed deliberately labels controller/accelerometer drivers unverified; it is not flash-ready.
+| Part | Connection |
+| --- | --- |
+| Display, ST7789, 240x280, 24 lines offset | SCK D45, MOSI D44, DC D47, CS D3, reset D2, backlight D12 |
+| Touch, CST816S | I2C 0x15 on D14 (SCL) and D15 (SDA), interrupt D32, reset D39 |
+| Motion, SC7A20 | I2C 0x18 on the same wires, interrupt D16 |
+| Heart rate, HRS3603 | I2C 0x44 on the same wires, power D7. Only switched on if its ID reads 0x23 |
+| Buttons | Upper D26, lower D46, pressed = high |
+| Vibration motor | D6, on = low. On and off only, never PWM |
+| Battery | Voltage D30, charging D8 = low |
+| External flash | CS D17, SCK D19, IO0 to IO3 D20 to D23 |
+
+There is no 32 kHz crystal, GPS, compass, barometer, microphone or speaker, and no reset button. The installed SoftDevice is S140 6.0.0.

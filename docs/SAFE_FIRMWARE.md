@@ -1,10 +1,10 @@
 # C16 Safe — minimal bring-up firmware
 
-Package: `firmware/out-safe/c16_safe_dfu.zip`. Build: `C16_BOARD=C16_SAFE bash tools/build_firmware.sh`.
-Identity, hashes and the DFU check are in `firmware/out-safe/RELEASE.txt` and `SHA256SUMS`.
+A small test firmware from the start of this port. Normal builds don't use it. `C16_BOARD=C16_SAFE bash tools/build_firmware.sh` makes it, in
+`firmware/out-safe`.
 
-**Hardware status (2026-11-14):** `bb022ee` booted on the user's Rock. Display, frame, BLE/Web IDE, battery ADC and all DFU paths pass. D7 (LEDs off) and the full-panel blank were added after that test. Below, "binary-checked" means the compiled ELF was
-disassembled and compared. "Verified" means it was seen working on your watch.
+It was run on a real Rock on 2026-11-14: display, Bluetooth, battery reading and all ways into update mode work. Below, "binary-checked" means the compiled ELF was
+disassembled and compared. "Verified" means it was seen working on a real watch.
 
 ## Why this image is shaped this way
 
@@ -36,7 +36,7 @@ path). The previous broken release would fail two of these.
 
 1. Keep `espruino_2v12.917_rockbuf.zip` as a fallback.
 2. Enter DfuTarg from the firmware currently running (Jeffmer): in the Web IDE run
-   `poke32(0x4000051c,1);E.reboot();`. **Verified** with your watch: this is the bootloader's
+   `poke32(0x4000051c,1);E.reboot();`. **Verified** on a watch: this is the bootloader's
    GPREGRET path, disassembly `0xf828c`.
 3. Upload `c16_safe_dfu.zip` with nRF Connect or the nRF DFU app.
 

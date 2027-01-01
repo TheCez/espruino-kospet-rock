@@ -60,8 +60,8 @@ On the computer: `src`, `tests` and `tools` hold an app converter, a simulator w
   (`2v29.655`) and, once we fix something ourselves, our maintenance
   number behind it: `2v29.655.002`. An unchanged firmware keeps its version.
 - Two branches: **beta** has the newest patches, **main** those tried on a watch. Automatic updates go onto beta and come out as a beta build.
-- After trying it on a watch, run [**Release** in rock-releases](https://github.com/TheCez/rock-releases/actions/workflows/release.yml): it makes that build the latest. Then run
-  **Actions → Merge what was released** here, which merges it into main. Own changes go onto beta too.
+- After trying it on a watch, run [**Release** in rock-releases](https://github.com/TheCez/rock-releases/actions/workflows/release.yml): it makes that build the latest,
+  and brings main here to it. Own changes go onto beta too.
 
 ### Automation: set up once
 

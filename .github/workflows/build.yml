@@ -1,0 +1,57 @@
+# Builds the firmware from firmware/, checks it, and hands it to the releases repository.
+name: Build
+on:
+  push:
+    branches: [main]
+    paths: [firmware/**, references/REVISIONS.tsv, tools/**, src/**, .github/workflows/build.yml]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref: { type: string, required: true }
+      notes: { type: string, default: '' }
+    secrets:
+      RELEASES_KEY: { required: true }
+      UPDATER_KEY: { required: false }
+permissions:
+  contents: read
+concurrency: { group: "build-${{ inputs.ref || github.ref }}" }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    outputs: { version: "${{ steps.version.outputs.version }}" }
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ inputs.ref || github.sha }}", path: port, persist-credentials: false }
+      - uses: actions/checkout@v7
+        with: { repository: TheCez/rock-updater, path: rock-updater, persist-credentials: false, ssh-key: "${{ secrets.UPDATER_KEY }}" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: pip install -q --break-system-packages cryptography unicorn && cd port && npm ci --no-audit --no-fund
+      - name: Build and check
+        run: cd port && tools/check_all.sh | tee /tmp/check.log
+      - id: version
+        name: Summary
+        run: |
+          cd port; v="$(unzip -p firmware/out/rock_espruino_update.zip update.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["build"])')"; echo "version=$v" >> "$GITHUB_OUTPUT"
+          mkdir out-ci; { echo "**Espruino $v for the Kospet Rock**"; echo; grep '^|' /tmp/check.log; } | tee -a "$GITHUB_STEP_SUMMARY" > out-ci/sizes.md
+          cp firmware/out/rock_espruino_update.zip out-ci/; cp firmware/NOTICES.txt out-ci/
+      - uses: actions/upload-artifact@v7
+        with: { name: firmware, path: port/out-ci, if-no-files-found: error }
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ inputs.ref || github.sha }}", persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with: { name: firmware, path: out }
+      - env:
+          RELEASES_KEY: "${{ secrets.RELEASES_KEY }}"
+          NOTES: "${{ inputs.notes }}"
+          VERSION: "${{ needs.build.outputs.version }}"
+        run: |
+          REV="$(awk -F'\t' '$1=="espruino"{print $3}' references/REVISIONS.tsv)"
+          { cat out/sizes.md; echo; echo "Upstream: https://github.com/espruino/Espruino/commit/$REV"; echo; echo "Passed the automatic checks. Not tried on a watch yet."; echo; printf '%s\n' "$NOTES"; echo; echo "Espruino files and our additions are MPL-2.0. For the source code of this build, open an issue in this repository: you get it free of charge."; } > notes.md
+          tools/publish.sh "espruino-$VERSION" "Espruino $VERSION" notes.md out/rock_espruino_update.zip out/NOTICES.txt

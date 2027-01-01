@@ -1,0 +1,8 @@
+# Rules of tools/guard.py for automatic updates.
+allowed firmware/patches/*.patch
+allowed references/REVISIONS.tsv
+# Start-up: clock, watchdog, memory, recovery. Each of these has hung a real watch before (docs/BOOT.md).
+locked targets/nrf5x/jshardware.c
+locked targets/nrf5x/bluetooth.c
+locked targetlibs/nrf5x_15/nrf5x_linkers/*
+keep libs/banglejs/jswrap_bangle.c

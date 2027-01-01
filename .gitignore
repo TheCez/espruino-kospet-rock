@@ -1,4 +1,5 @@
-references/
+references/*
+!references/REVISIONS.tsv
 node_modules/
 firmware/out/
 firmware/out-safe/

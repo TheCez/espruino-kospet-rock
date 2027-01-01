@@ -3,7 +3,7 @@
 Contract taken from the working community packages (Jeffmer 2v10 ROCK, fanoush 2v21 magic3),
 whose init packets verify with Espruino's default DFU key:
   app-only, hw_version 52, sd_req {0xa9,0xb6,0xae}, ECDSA-P256 over the InitCommand.
-Also checks the image lies in [0x26000, 0xF8000) (S140 end .. community bootloader start).
+Also checks the image lies in [0x26000, 0xF5000) (S140 end .. Espruino's own pairing storage, then the bootloader).
 Usage: verify_dfu.py <package.zip> <app.elf> <espruino-tree>"""
 import hashlib, io, json, subprocess, sys, zipfile
 from cryptography.hazmat.primitives import serialization, hashes
@@ -49,7 +49,7 @@ def main(zpath, elf, tree):
     flash = [(int(x[3], 16), int(x[3], 16) + int(x[4], 16)) for x in loads if int(x[3], 16) < 0x20000000 and int(x[4], 16) > 0]
     lo, hi = min(a for a, b in flash), max(b for a, b in flash)
     assert lo == 0x26000, "app must start at 0x26000 (got %#x)" % lo
-    assert hi <= 0xF8000, "app overlaps bootloader (ends %#x)" % hi
+    assert hi <= 0xF5000, "app overlaps the pairing storage or the bootloader (ends %#x)" % hi
     assert hi - lo == len(binf), "bin size %d != flash span %d" % (len(binf), hi - lo)
     print("DFU_OK app=%d bytes span=%#x..%#x sd_req=%s hw=52 signature=espruino-default" % (len(binf), lo, hi, sorted(map(hex, sd_req))))
 

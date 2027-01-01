@@ -54,10 +54,11 @@ On the computer: `src`, `tests` and `tools` hold an app converter, a simulator w
 - **Guard** (`tools/guard.py`, rules in `boot/guard.txt`): start-up code and features can't change unseen.
 - **Checks** (`tools/check_all.sh`): tests; watchdog before clock and no UICR access in the finished file; storage limit; sizes; signature; the switch
   program on an emulated chip.
+- Copilot adds a test when a repair changes how our code works. Tests can only be added, never weakened.
 - Copilot has no write access and can't release; its patches are checked and built again on a clean machine.
 - Nothing new for the Rock upstream: no build, and no update in the app. Versions are Espruino's own
-  (`2v29.655`) and our maintenance number behind it once we
-  fix something ourselves: `2v29.655.002`. An unchanged firmware keeps its version.
+  (`2v29.655`) and, once we fix something ourselves, our maintenance
+  number behind it: `2v29.655.002`. An unchanged firmware keeps its version.
 - Two branches: **beta** has the newest patches, **main** those tried on a watch. Automatic updates go onto beta and come out as a beta build.
 - After trying it on a watch, run **Actions → Release**: it merges beta into main and makes that build the latest. Own changes go onto beta too.
 

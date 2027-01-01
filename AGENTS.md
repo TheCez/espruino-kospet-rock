@@ -37,7 +37,11 @@ python3 tools/guard.py HEAD firmware/patches   # would this pass without a human
 2. Keep upstream's new version, and put our change back on top in its new form, in the commit of the same patch. If upstream renamed or moved
    something, follow it. If upstream now does what our change did, say so in the report.
 3. Refresh, check, guard. Repeat until `CHECK_OK` and `GUARD_OK`. A repair is done in `firmware/patches` only; if the board file, `native`,
-   `runtime` or a test must change, stop and report: a human does that.
+   `runtime` or an existing test must change, stop and report: a human does that.
+   **Tests:** if you changed what our code does or how it hooks into upstream, and no test would fail when that is wrong, add one. New tests go
+   in `tests/upstream-<subject>.test.js`; look at the other files there for how to run our C and JavaScript on the computer.
+   Show that it works: break the code for a moment, see the test fail, put it back. Only moved lines need no new test. Say in the report
+   which tests you added, or why none was needed. Tests may only grow: the guard refuses a lost line.
 4. Write `out/agent-report.md`: what conflicted, what you changed and why, what to try on the watch. Short.
 
 ## Never

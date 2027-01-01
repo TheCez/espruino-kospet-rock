@@ -1,6 +1,9 @@
 # Rules of tools/guard.py for automatic updates.
 allowed firmware/patches/*.patch
 allowed references/REVISIONS.tsv
+# New tests by an automatic repair. Like all tests, they may only grow
+allowed tests/upstream-*.test.js
+tests tests/*
 # Start-up: clock, watchdog, memory, recovery. Each of these has hung a real watch before (docs/BOOT.md).
 locked targets/nrf5x/jshardware.c
 locked targets/nrf5x/bluetooth.c

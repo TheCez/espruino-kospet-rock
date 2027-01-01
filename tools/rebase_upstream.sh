@@ -29,5 +29,8 @@ git grep -nE '^(<<<<<<<|>>>>>>>) ' HEAD -- '*.c' '*.h' '*.js' '*.ld' '*.py' && {
 git log --reverse --format='%H %s' "$new..HEAD" | while read -r c p; do
   { sed '/^diff --git/,$d' "$P/$p" | sed "s/^Upstream-Revision: .*/Upstream-Revision: $new/"; git diff --abbrev=9 "$c^" "$c"; } > "$P/$p.new"; mv "$P/$p.new" "$P/$p"
 done
-sed -i "/^espruino\t/s/[0-9a-f]\{40\}/$new/" "$root/references/REVISIONS.tsv"
+# Espruino's own version, as its Makefile makes it: 2v29 and the commits since that release
+v="$(git show "$new:src/jsutils.h" | sed -n 's/.*define JS_VERSION .*"\([0-9]*v[0-9]*\)".*/\1/p' | head -1)"
+c="$(git rev-list --count "RELEASE_${v/v/V}..$new")"; [ "$c" = 0 ] || v="$v.$c"
+awk -F'\t' -v OFS='\t' -v r="$new" -v v="$v" '$1=="espruino"{$3=r; $5=v} 1' "$root/references/REVISIONS.tsv" > "$tree/../revisions"; cat "$tree/../revisions" > "$root/references/REVISIONS.tsv"
 echo "PATCHES_OK on ${new:0:9}"

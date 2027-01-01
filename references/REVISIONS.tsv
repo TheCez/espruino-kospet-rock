@@ -1,8 +1,8 @@
-name	url	head	license_files
+name	url	head	license_files	version
 bangleapps	https://github.com/espruino/BangleApps.git	9ba777b8f6c257157c461e5d7b3ef41a5b2a0c24	LICENSE
 daflasherfiles	https://github.com/atc1441/DaFlasherFiles.git	df2a5e2d99fe3dbf4c4ebff4414e0c0189f38550	LICENSE
 docs	https://github.com/espruino/EspruinoDocs.git	61aa58798fd6462118201dc0c322527ada957036	LICENSE
-espruino	https://github.com/espruino/Espruino.git	1bc4ba13848e45c010261e36b713dac5d20d0b9c	LICENSE
+espruino	https://github.com/espruino/Espruino.git	1bc4ba13848e45c010261e36b713dac5d20d0b9c	LICENSE	2v29.655
 eucwatch	https://github.com/enaon/eucWatch.git	38dd7f7b8da1967b659564be005f38b55a58c5fa	Loader/LICENSE
 ewatches	https://github.com/yngv27/EWatches.git	da9ae4fd98390923eb88a2cf8f15411f053f93bb	LICENSE
 fanoush	https://github.com/fanoush/ds-d6.git	4b7154b7f28fea6f6b6892476929f6db7f11da98	

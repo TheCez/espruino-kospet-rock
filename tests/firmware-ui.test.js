@@ -506,6 +506,6 @@ test("Rock Updater: version and battery answer, dfu() restarts into DfuTarg", as
     { at: 400, action: "eval", code: 'JSON.stringify({v:process.version,b:(b=>b.build||b.commit.substr(0,8))(require("C16Build")),p:E.getBattery()})' },
     { at: 500, action: "eval", code: `(function(){var l=[],poke32=function(a,v){l.push(a,v);},E={reboot:function(){l.push("reboot");}},global={};${boot}global.dfu();return l;})()` },
   ] });
-  assert.match(run.evals[0], /^\{"v":"2v\d+[^"]*","b":"1234abcd","p":\d+\}$/);
+  assert.match(run.evals[0], /^\{"v":"2v\d+[^"]*","b":"rock9","p":\d+\}$/);
   assert.deepEqual(run.evals[1], [0x4000051c, 1, "reboot"]);
 });

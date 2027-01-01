@@ -33,7 +33,7 @@ jobs:
           [ "$rev" != "$old" ] || { echo "Nothing new upstream." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           git clone -q --bare --filter=blob:none https://github.com/espruino/Espruino.git /tmp/up
           # Documents, tests, and other chips and boards: no reason for an update of the Rock
-          if git -C /tmp/up diff --quiet "$old" "$rev" -- . ':!*.md' ':!ChangeLog' ':!.github' ':!tests' ':!boards' ':!targets/esp32*' ':!targets/esp8266' ':!targets/stm32*' ':!targets/linux' ':!targets/emscripten' ':!targets/rp2040'; then
+          if git -C /tmp/up diff --quiet "$old" "$rev" -- . ':!*.md' ':!ChangeLog' ':!.github' ':!tests' ':!boards' ':!targets/esp32*' ':!targets/esp8266' ':!targets/stm32*' ':!targets/linux' ':!targets/emscripten' ':!targets/rp2*' ':!targets/zephyr' ':!targets/nucleo' ':!targets/embed'; then
             echo "Upstream changed nothing that the Rock uses: no update." >> "$GITHUB_STEP_SUMMARY"
           else echo "moved=yes" >> "$GITHUB_OUTPUT"; fi
       - if: steps.look.outputs.moved

@@ -1,10 +1,10 @@
 # Espruino for the Kospet Rock
 
-[Espruino](https://www.espruino.com) for the Kospet Rock (Hopofit C16, nRF52840), with a layer that runs many
+[Espruino](https://www.espruino.com) for the Kospet Rock (also named C16, nRF52840), with a layer that runs many
 [Bangle.js 2](https://banglejs.com) apps on its larger colour screen. Only what is added lives here; upstream Espruino is fetched at a pinned commit.
 Inside the firmware it is called *C16 Open*.
 
-> Unofficial. Not made, endorsed or supported by Espruino (Pur3 Ltd), Kospet or Hopofit; the names only say what this works with. Please don't ask
+> Unofficial. Not made, endorsed or supported by Espruino (Pur3 Ltd) or Kospet; the names only say what this works with. Please don't ask
 > Espruino for support. Flashing can make a watch unusable: at your own risk. Heart rate is for hobby use, not medical.
 
 **[How to install](https://github.com/TheCez/rock-releases#install)**: in the releases repository, with all downloads.

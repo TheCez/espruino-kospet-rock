@@ -1,6 +1,6 @@
 # The watch's hardware
 
-Kospet Rock (Hopofit C16): nRF52840, 256 KB RAM, 1 MB internal flash, 8 MB external flash. Everything below runs on a real watch, with the
+Kospet Rock (also named C16): nRF52840, 256 KB RAM, 1 MB internal flash, 8 MB external flash. Everything below runs on a real watch, with the
 pins of `firmware/board/C16.py`. Many of them were found by [fanoush](https://github.com/fanoush/ds-d6) and
 [jeffmer](https://github.com/jeffmer/WatchApps).
 

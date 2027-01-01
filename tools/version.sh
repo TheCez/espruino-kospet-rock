@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The version of this firmware, as 2v29.655-001: Espruino's own version (references/REVISIONS.tsv), and our maintenance number.
-# That one starts at 001 with each new Espruino, and only goes up when what's on the watch changes. Rock Updater shows 2v29.655.001.
+# That one starts at 001 with each new Espruino, and only goes up when what's on the watch changes. Rock Updater shows 2v29.655, and only
+# from 002 on ours too: 2v29.655.002.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ "$(git rev-parse --is-shallow-repository)" = false ] || { echo "the version number needs the full history: git fetch --unshallow" >&2; exit 1; }

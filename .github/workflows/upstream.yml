@@ -62,7 +62,7 @@ jobs:
         name: Check Copilot's work
         run: cd port && tools/check_all.sh && { echo "### Repaired by Copilot"; cat out/agent-report.md 2>/dev/null || echo "(no report)"; } | tee -a "$GITHUB_STEP_SUMMARY" > out/agent.md
       - if: steps.look.outputs.moved
-        run: cd port && mkdir -p out/move/patches && cp firmware/patches/*.patch out/move/patches/ && cp references/REVISIONS.tsv out/report.md out/move/ && { cp out/agent.md out/move/ 2>/dev/null || true; }
+        run: cd port && mkdir -p out/move/patches && cp firmware/patches/*.patch out/move/patches/ && cp references/REVISIONS.tsv out/report.md out/move/ && { cp tests/upstream-*.test.js out/move/ 2>/dev/null || true; } && { cp out/agent.md out/move/ 2>/dev/null || true; }
       - if: steps.look.outputs.moved
         uses: actions/upload-artifact@v7
         with: { name: move, path: port/out/move, if-no-files-found: error }
@@ -81,13 +81,14 @@ jobs:
         env: { REV: "${{ needs.patch.outputs.rev }}", REVIEWED: "${{ inputs.boot_reviewed }}" }
         run: |
           for f in firmware/patches/*.patch; do cp "/tmp/move/patches/${f##*/}" "$f"; done
+          for f in /tmp/move/upstream-*.test.js; do [ ! -f "$f" ] || cp "$f" tests/; done # new tests; the guard looks at them
           # Only the commit and the version of Espruino may be different
           v="$(awk -F'\t' '$1=="espruino"{print $5}' /tmp/move/REVISIONS.tsv)"; [[ "$v" =~ ^[0-9]+v[0-9]+(\.[0-9]+)?$ ]]
           awk -F'\t' -v OFS='\t' -v r="$REV" -v v="$v" '$1=="espruino"{$3=r; $5=v} 1' references/REVISIONS.tsv > /tmp/new.tsv; cmp /tmp/new.tsv /tmp/move/REVISIONS.tsv; cp /tmp/new.tsv references/REVISIONS.tsv
           r=0; python3 tools/guard.py HEAD firmware/patches | tee /tmp/guard.md || r=$?; cat /tmp/guard.md >> "$GITHUB_STEP_SUMMARY"
           [ $r = 0 ] || [ "$REVIEWED" = true ] || { echo "::error::A human must decide: the changes are in this run's file \"move\". To accept them, run Follow upstream again with the start-up box ticked."; exit 1; }
           git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add firmware/patches references/REVISIONS.tsv; git commit -qm "Move to Espruino ${REV:0:12}"; git push -q origin HEAD:beta
+          git add firmware/patches references/REVISIONS.tsv tests; git commit -qm "Move to Espruino ${REV:0:12}"; git push -q origin HEAD:beta
           { echo "commit=$(git rev-parse HEAD)"; echo "notes<<END_OF_NOTES_7341"; cat /tmp/move/report.md /tmp/move/agent.md 2>/dev/null | head -c 20000; echo; echo END_OF_NOTES_7341; } >> "$GITHUB_OUTPUT"
   build:
     needs: judge

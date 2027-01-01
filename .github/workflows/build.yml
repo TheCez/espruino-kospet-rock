@@ -2,7 +2,7 @@
 name: Build
 on:
   push:
-    branches: [main]
+    branches: [beta]
     paths: [firmware/**, references/REVISIONS.tsv]
   workflow_dispatch:
   workflow_call:
